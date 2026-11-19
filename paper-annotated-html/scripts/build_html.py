@@ -4,6 +4,7 @@
     python build_html.py WORK_DIR [--out paper.html] [--allow-partial] [--sections S0,S1,S3-S5] [--check]
     python build_html.py WORK_DIR --status          progress per batch + the next action
     python build_html.py WORK_DIR --dump S4-S6      proofread text of these sections, with item ids
+    python build_html.py WORK_DIR --dump S8.P1-S8.P30   ... or of a run of items inside one big section
 
 Inputs (all inside WORK_DIR):
     source.json        proofread source text (from extract_pdf.py, then corrected)
@@ -12,8 +13,10 @@ Inputs (all inside WORK_DIR):
     annot/S<n>.json    one file per section: highlights, translation and note per item
 
 --check          validate only, write nothing
+--cdn            load KaTeX from the CDN instead of inlining it (smaller file, needs a network to show maths)
 --allow-partial  items without annotation render as English + a "pending" card (for previews)
---sections       render only these sections (ids or ranges by position), e.g. S0-S2
+--sections       render/check only these sections or items: ids or ranges in document order,
+                 e.g. S0-S2, S8.P1-S8.P30, S3,S5.P2-S6 (a section id at a range end reaches its last item)
 Exit code 1 when validation finds errors (see references/data-format.md for the format).
 """
 from __future__ import annotations
@@ -32,6 +35,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ASSETS = HERE.parent / "assets"
 MISSING = "⟨?⟩"
+MISSING_RE = re.compile(r"⟨\?[^⟩]*⟩")   # ⟨?⟩, or ⟨?FONT:code⟩ as written by extract_pdf.py
 CJK = re.compile(r"[㐀-鿿]")
 EN_WORD = re.compile(r"[A-Za-z]+(?:[-'][A-Za-z]+)*")
 CAP_PREFIX = re.compile(r"^((?:Fig\.|Figure|Fig|TABLE|Table|Scheme|Chart)\s*(?:[0-9]+|[IVXL]+)\s*[.:|]?)\s*", re.I)
@@ -55,20 +59,50 @@ def load_json(p: Path, errors: list, required=True):
         return None
 
 
-def select_sections(sections, spec: str | None):
+def select(sections, spec: str | None):
+    """Pick sections and items by a spec such as "S0-S2", "S8.P1-S8.P30" or "S3,S5.P2-S6".
+
+    Parts are comma-separated: a section id, an item id, or a range a-b in document order.
+    A section id at the end of a range reaches to that section's last item.
+    Returns (picked, bad): picked is a list of section dicts whose "items" are cut down to the
+    selection (copies; the originals are untouched), bad lists the parts that name no id."""
     if not spec:
-        return sections
-    ids = [s["id"] for s in sections]
-    keep = set()
+        return sections, []
+    flat, sec_pos, where = [], [], {}
+    for si, s in enumerate(sections):
+        sec_pos.append(len(flat))
+        where.setdefault(s["id"], ("sec", len(flat), si))
+        flat.append((si, -1))
+        for ii, it in enumerate(s["items"]):
+            if it.get("id"):
+                where.setdefault(it["id"], ("item", len(flat), si))
+            flat.append((si, ii))
+
+    def sec_end(si):
+        return (sec_pos[si + 1] if si + 1 < len(sec_pos) else len(flat)) - 1
+
+    chosen, bad = set(), []
     for part in spec.split(","):
         part = part.strip()
-        if "-" in part:
-            a, b = part.split("-", 1)
-            if a in ids and b in ids:
-                keep.update(ids[ids.index(a): ids.index(b) + 1])
-        elif part in ids:
-            keep.add(part)
-    return [s for s in sections if s["id"] in keep]
+        if not part:
+            continue
+        a, _, b = part.partition("-")
+        a, b = a.strip(), (b.strip() or a.strip())
+        if a not in where or b not in where:
+            bad.append(part)
+            continue
+        start = where[a][1]
+        end = sec_end(where[b][2]) if where[b][0] == "sec" else where[b][1]
+        if start > end:
+            bad.append(part)
+            continue
+        chosen.update(flat[start:end + 1])
+    picked = []
+    for si, s in enumerate(sections):
+        if (si, -1) in chosen or any(c[0] == si for c in chosen):
+            items = [it for ii, it in enumerate(s["items"]) if (si, ii) in chosen]
+            picked.append(s if len(items) == len(s["items"]) else dict(s, items=items))
+    return picked, bad
 
 
 # ------------------------------------------------------------------ highlights
@@ -200,6 +234,36 @@ def embed_image(path: Path, warnings: list) -> str:
     return f"data:{mime};base64," + base64.b64encode(data).decode()
 
 
+# ------------------------------------------------------------------ maths
+KATEX_DIR = ASSETS / "katex"
+KATEX_CDN = "https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9"
+FONT_SRC = re.compile(r'src:url\(fonts/([^)]+?\.woff2)\) format\("woff2"\)(?:,url\([^)]*\) format\("[^"]*"\))*')
+
+
+def katex_assets(has_math: bool, cdn: bool, warnings: list):
+    """(head html, body html) that load KaTeX. Inlined with its fonts unless cdn, so maths renders offline."""
+    if not has_math:
+        return "", ""
+    files = [KATEX_DIR / "katex.min.css", KATEX_DIR / "katex.min.js", KATEX_DIR / "contrib" / "auto-render.min.js"]
+    if not cdn and not all(f.exists() for f in files):
+        warnings.append(f"KaTeX files not found in {KATEX_DIR} - loading maths from the CDN (needs a network)")
+        cdn = True
+    if cdn:
+        return (f'<link rel="stylesheet" href="{KATEX_CDN}/katex.min.css">',
+                f'<script defer src="{KATEX_CDN}/katex.min.js"></script>\n'
+                f'<script defer src="{KATEX_CDN}/contrib/auto-render.min.js"></script>')
+
+    def font(m):
+        p = KATEX_DIR / "fonts" / m.group(1)
+        if not p.exists():
+            return m.group(0)
+        return f'src:url(data:font/woff2;base64,{base64.b64encode(p.read_bytes()).decode()}) format("woff2")'
+
+    css = FONT_SRC.sub(font, files[0].read_text(encoding="utf-8"))
+    js = [f.read_text(encoding="utf-8").replace("</script", "<\\/script") for f in files[1:]]
+    return f"<style>{css}</style>", "".join(f"<script>{x}</script>\n" for x in js).rstrip("\n")
+
+
 # ------------------------------------------------------------------ validation helpers
 RESIDUE_SKIP = re.compile(r"（[^）]*）|\([^)]*\)|“[^”]*”|\"[^\"]*\"|‘[^’]*’|「[^」]*」|《[^》]*》|\\\(.*?\\\)|\[[^\]]*\]")
 RESIDUE_WORD = re.compile(r"(?<![A-Za-z0-9\-_/.])[a-z]{3,}(?![A-Za-z0-9\-_/])")
@@ -222,8 +286,9 @@ def check_zh(zh: str, en: str, where: str, errors: list, warnings: list, allow: 
         return
     if re.search(r"<[a-zA-Z/]|\*\*|^#", zh):
         errors.append(f"{where}: zh must be plain text (no HTML/Markdown)")
-    if MISSING in zh:
-        errors.append(f"{where}: zh still contains {MISSING}")
+    m = MISSING_RE.search(zh)
+    if m:
+        errors.append(f"{where}: zh still contains {m.group()}")
     words = len(EN_WORD.findall(en))
     han = len(CJK.findall(zh))
     if words >= 25:
@@ -237,6 +302,14 @@ def check_zh(zh: str, en: str, where: str, errors: list, warnings: list, allow: 
     stray = residue_words(zh, allow)
     if stray:
         warnings.append(f"{where}: zh keeps English words untranslated ({', '.join(stray[:8])}) - {RESIDUE_FIX}")
+
+
+def glyph_fix(marker: str) -> str:
+    key = marker[2:-1]
+    if key:
+        return (f"look it up on the page image, then fix every one at once: "
+                f"python extract_pdf.py fix-glyph WORK_DIR {key} <char>")
+    return "fix it from the page image"
 
 
 def check_note(note, where, stages, errors, warnings):
@@ -255,7 +328,8 @@ def check_note(note, where, stages, errors, warnings):
 
 
 # ------------------------------------------------------------------ build
-def build(work: Path, out: Path | None, allow_partial: bool, sections_spec: str | None, check_only: bool):
+def build(work: Path, out: Path | None, allow_partial: bool, sections_spec: str | None, check_only: bool,
+          cdn: bool = False):
     errors, warnings = [], []
     profiles = json.loads((ASSETS / "profiles.json").read_text(encoding="utf-8"))
     colors, stages = profiles["colors"], profiles["stages"]
@@ -272,8 +346,12 @@ def build(work: Path, out: Path | None, allow_partial: bool, sections_spec: str 
     prof = profiles["profiles"][prof_key]
 
     all_sections = src["sections"]
-    sections = select_sections(all_sections, sections_spec)
-    partial_view = len(sections) != len(all_sections)
+    full = {s["id"]: s for s in all_sections}
+    sections, bad = select(all_sections, sections_spec)
+    for part in bad:
+        errors.append(f"--sections: {part!r} names no section or item id, or runs backwards")
+    partial_view = (len(sections) != len(all_sections)
+                    or any(s is not full[s["id"]] for s in sections))
     item_ids = {it.get("id") for s in all_sections for it in s["items"] if it.get("id")}
 
     # glossary tooltips for red highlights
@@ -298,7 +376,7 @@ def build(work: Path, out: Path | None, allow_partial: bool, sections_spec: str 
         sid = sec["id"]
         ann = load_json(work / "annot" / f"{sid}.json", errors, required=not allow_partial) or {}
         ann_items = ann.get("items", {}) or {}
-        unknown = set(ann_items) - {it.get("id") for it in sec["items"]}
+        unknown = set(ann_items) - {it.get("id") for it in full[sid]["items"]}
         for u in sorted(unknown):
             errors.append(f"annot/{sid}.json: item {u!r} does not exist in section {sid} of source.json")
 
@@ -324,7 +402,7 @@ def build(work: Path, out: Path | None, allow_partial: bool, sections_spec: str 
                                 f"({', '.join(stray[:8])}) - {RESIDUE_FIX}")
             head +=f'\n<p class="sec-summary">{esc(ann["summary"])}</p>'
         rows = [head]
-        if sec["items"] and all(it.get("kind") == "keywords" for it in sec["items"]):
+        if full[sid]["items"] and all(it.get("kind") == "keywords" for it in full[sid]["items"]):
             warnings.append(f"{sid}: section holds only keywords - move them into the abstract's section "
                             "and delete this one (step 2), before annotating it")
 
@@ -340,8 +418,9 @@ def build(work: Path, out: Path | None, allow_partial: bool, sections_spec: str 
             left = ""
             if kind in ("para", "keywords"):
                 text = it.get("text", "")
-                if MISSING in text:
-                    errors.append(f"{where}: source text still contains {MISSING} - fix it from the page image")
+                m = MISSING_RE.search(text)
+                if m:
+                    errors.append(f"{where}: source text still contains {m.group()} - {glyph_fix(m.group())}")
                 spans = find_spans(text, a.get("hl", []) or [], where, errors)
                 for s in spans:
                     if s[2] not in colors:
@@ -376,8 +455,9 @@ def build(work: Path, out: Path | None, allow_partial: bool, sections_spec: str 
                 card_color = dominant.most_common(1)[0][0] if dominant else ""
             elif kind in ("figure", "table"):
                 cap = it.get("caption", "")
-                if MISSING in cap:
-                    errors.append(f"{where}: caption still contains {MISSING}")
+                m = MISSING_RE.search(cap)
+                if m:
+                    errors.append(f"{where}: caption still contains {m.group()} - {glyph_fix(m.group())}")
                 m = CAP_PREFIX.match(cap)
                 cap_html = (f"<b>{esc(m.group(1))}</b> {esc(cap[m.end():])}" if m else esc(cap))
                 img_html = ""
@@ -538,6 +618,9 @@ def build(work: Path, out: Path | None, allow_partial: bool, sections_spec: str 
         f'{esc(prof["labels"][c])}</button>' for c in colors)
     footer = ("原文版权归原作者与出版方所有。本页为个人学习用的批注与译文，请勿公开传播。"
               + (" · 仅预览部分章节" if partial_view else ""))
+    body_html = "\n".join(body_parts)
+    has_math = any(x in body_html + overview_html for x in ('data-latex="', "\\(", "\\["))
+    katex_css, katex_js = katex_assets(has_math, cdn, warnings)
     tpl = (ASSETS / "template.html").read_text(encoding="utf-8")
     page = (tpl.replace("%%DOC_TITLE%%", esc((meta.get("title_zh") or title_en)[:80]) + " · 批注精读")
             .replace("%%KICKER%%", " ".join(kicker))
@@ -546,108 +629,181 @@ def build(work: Path, out: Path | None, allow_partial: bool, sections_spec: str 
             .replace("%%BYLINE%%", byline)
             .replace("%%LEGEND%%", legend)
             .replace("%%SECNAV%%", "".join(nav))
-            .replace("%%BODY%%", "\n".join(body_parts))
+            .replace("%%FOOTER%%", footer)
+            .replace("%%KATEX_CSS%%", katex_css)
+            .replace("%%KATEX_JS%%", katex_js)
             .replace("%%OVERVIEW%%", overview_html)
-            .replace("%%FOOTER%%", footer))
+            .replace("%%BODY%%", body_html))  # paper text last, so a %%...%% inside it is never substituted
     if out is None:
         slug = re.sub(r"[^A-Za-z0-9]+", "-", title_en).strip("-")[:50].strip("-") or "paper"
         out = work.parent / f"{slug}.annotated.html"
     if not errors or allow_partial:
         out.write_text(page, encoding="utf-8")
     marker = work / "built.json"
-    if not errors and not allow_partial and not sections_spec:
+    beside = out.resolve().parent == work.resolve().parent   # only the HTML next to the PDF counts as the result
+    if not errors and not allow_partial and not sections_spec and beside:
         # a full, error-free build: organize_papers.py uses this to file the paper under done/
         marker.write_text(json.dumps({"html": out.name, "built_at": datetime.now().isoformat(timespec="seconds")},
                                      ensure_ascii=False, indent=2), encoding="utf-8")
-    elif allow_partial and marker.exists() and json.loads(marker.read_text(encoding="utf-8")).get("html") == out.name:
+    elif (allow_partial and beside and marker.exists()
+          and json.loads(marker.read_text(encoding="utf-8")).get("html") == out.name):
         marker.unlink()   # the preview just overwrote the finished build
     return errors, warnings, out
 
 
 BATCH_WORDS = 1800   # one annotation batch ≈ what fits comfortably in one working pass
-BATCH_ITEMS = 12
+BATCH_ITEMS = 12     # paragraphs, keywords, figures, tables; an equation counts as half
+NEED = ("para", "keywords", "figure", "table")
 
 
-def status(work: Path) -> int:
-    """Print progress and the single next action. Lets an agent resume after a context reset."""
-    src = json.loads((work / "source.json").read_text(encoding="utf-8"))
-    annot = work / "annot"
-    meta_p = annot / "meta.json"
-    meta = json.loads(meta_p.read_text(encoding="utf-8")) if meta_p.exists() else {}
+def _quote(s) -> str:
+    s = str(s)
+    return f'"{s}"' if (" " in s or not s) else s
 
-    rows, total_items, total_done = [], 0, 0
+
+def item_done(it: dict, a: dict) -> bool:
+    if it["kind"] == "equation":
+        return bool(a.get("latex") or it.get("latex"))
+    ok = bool(a.get("zh"))
+    if it["kind"] == "para":
+        ok = ok and bool(a.get("note"))
+    return ok
+
+
+def item_words(it: dict) -> int:
+    return len(EN_WORD.findall(it.get("text", "") or it.get("caption", "") or it.get("raw", "")))
+
+
+def plan_batches(src: dict, annot: Path) -> list:
+    """Split the paper into annotation batches, each with a spec usable with --dump / --sections.
+
+    A unit is a whole section, or - when one section alone is over the limits - a run of its items.
+    Consecutive whole sections are packed greedily into one batch; a run of items is a batch on its own."""
+    order = [s["id"] for s in src["sections"]]
+    units = []
     for sec in src["sections"]:
         sid = sec["id"]
         p = annot / f"{sid}.json"
         ann = json.loads(p.read_text(encoding="utf-8")).get("items", {}) if p.exists() else {}
-        need = [it for it in sec["items"] if it["kind"] in ("para", "keywords", "figure", "table")]
-        done = 0
-        for it in need:
+        cells = []
+        for it in sec["items"]:
+            if it["kind"] not in NEED + ("equation",):
+                continue
             a = ann.get(it.get("id"), {}) or {}
-            ok = bool(a.get("zh"))
-            if it["kind"] == "para":
-                ok = ok and bool(a.get("note"))
-            done += ok
-        words = sum(len(EN_WORD.findall(it.get("text", "") or it.get("caption", ""))) for it in sec["items"])
-        rows.append(dict(id=sid, level=sec.get("level", 1), title=sec.get("title", ""),
-                         need=len(need), done=done, words=words))
-        total_items += len(need)
-        total_done += done
+            cells.append(dict(id=it.get("id", ""), kind=it["kind"], words=item_words(it),
+                              weight=0.5 if it["kind"] == "equation" else 1, done=item_done(it, a)))
+        base = dict(sid=sid, level=sec.get("level", 1), title=sec.get("title", ""))
+        tot_w, tot_i = sum(c["words"] for c in cells), sum(c["weight"] for c in cells)
+        if (tot_w <= BATCH_WORDS and tot_i <= BATCH_ITEMS) or len(cells) < 2:
+            units.append(dict(base, cells=cells, start=sid, end=sid, whole=True))
+            continue
+        chunk, cw, ci = [], 0, 0
+        for c in cells:
+            if chunk and (cw + c["words"] > BATCH_WORDS or ci + c["weight"] > BATCH_ITEMS):
+                units.append(dict(base, cells=chunk, start=chunk[0]["id"], end=chunk[-1]["id"], whole=False))
+                chunk, cw, ci = [], 0, 0
+            chunk.append(c)
+            cw += c["words"]
+            ci += c["weight"]
+        units.append(dict(base, cells=chunk, start=chunk[0]["id"], end=chunk[-1]["id"], whole=False))
 
-    # greedy batches over consecutive sections; a level-1 heading may start a new batch
-    batches, cur, cw, ci = [], [], 0, 0
-    for r in rows:
-        if cur and (cw + r["words"] > BATCH_WORDS or ci + r["need"] > BATCH_ITEMS):
-            batches.append(cur)
+    for u in units:
+        need = [c for c in u["cells"] if c["kind"] in NEED]
+        eqs = [c for c in u["cells"] if c["kind"] == "equation"]
+        u.update(need=len(need), done=sum(c["done"] for c in need), eqs=len(eqs),
+                 eq_todo=sum(not c["done"] for c in eqs), words=sum(c["words"] for c in u["cells"]),
+                 weight=sum(c["weight"] for c in u["cells"]))
+
+    groups, cur, cw, ci = [], [], 0, 0
+    for u in units:
+        if cur and (not u["whole"] or not cur[-1]["whole"]
+                    or cw + u["words"] > BATCH_WORDS or ci + u["weight"] > BATCH_ITEMS):
+            groups.append(cur)
             cur, cw, ci = [], 0, 0
-        cur.append(r)
-        cw += r["words"]
-        ci += r["need"]
+        cur.append(u)
+        cw += u["words"]
+        ci += u["weight"]
     if cur:
-        batches.append(cur)
+        groups.append(cur)
+    batches = []
+    for g in groups:
+        spec = g[0]["start"] if g[0]["start"] == g[-1]["end"] else f"{g[0]['start']}-{g[-1]['end']}"
+        batches.append(dict(units=g, spec=spec, need=sum(u["need"] for u in g), done=sum(u["done"] for u in g),
+                            eqs=sum(u["eqs"] for u in g), eq_todo=sum(u["eq_todo"] for u in g),
+                            words=sum(u["words"] for u in g),
+                            files=sorted({u["sid"] for u in g}, key=order.index)))
+    return batches
 
-    missing = sum((it.get("text", "") + it.get("caption", "")).count(MISSING)
-                  for s in src["sections"] for it in s["items"])
-    no_latex = sum(1 for s in src["sections"] for it in s["items"] if it["kind"] == "equation" and not it.get("latex"))
+
+def status(work: Path, script: str = "build_html.py") -> int:
+    """Print progress and the single next action, with exact commands. Lets an agent resume after a context reset."""
+    src = json.loads((work / "source.json").read_text(encoding="utf-8"))
+    annot = work / "annot"
+    meta_p = annot / "meta.json"
+    meta = json.loads(meta_p.read_text(encoding="utf-8")) if meta_p.exists() else {}
+    batches = plan_batches(src, annot)
+    total_items = sum(b["need"] for b in batches)
+    total_done = sum(b["done"] for b in batches)
+
+    glyphs = Counter(m for s in src["sections"] for it in s["items"]
+                     for m in MISSING_RE.findall(it.get("text", "") + it.get("caption", "")))
+    no_latex = sum(b["eq_todo"] for b in batches)
 
     print(f"paper: {src.get('meta', {}).get('title', '')}")
-    print(f"proofread: {'yes' if src.get('proofread') else 'NO'}   ⟨?⟩ left: {missing}   equations without latex in source.json: {no_latex} (may instead go in annot)")
+    print(f"proofread: {'yes' if src.get('proofread') else 'NO'}   ⟨?⟩ left: {sum(glyphs.values())}"
+          f"   equations without latex: {no_latex}")
     print(f"meta.json: {'profile=' + str(meta.get('profile')) if meta else 'MISSING'}"
           f"   overview final: {'yes' if meta.get('overview_final') else 'no'}")
     print(f"annotated: {total_done}/{total_items} items\n")
     for k, b in enumerate(batches, 1):
-        n, d = sum(r["need"] for r in b), sum(r["done"] for r in b)
-        mark = "done" if d == n else ("partial" if d else "todo")
-        print(f"batch {k} [{mark}] {b[0]['id']}-{b[-1]['id']}  {d}/{n} items, {sum(r['words'] for r in b)} words")
-        for r in b:
-            print(f"    {r['id']:>4} {'  ' * (r['level'] - 1)}{r['title'][:60]}  ({r['done']}/{r['need']})")
+        mark = "done" if b["done"] == b["need"] else ("partial" if b["done"] else "todo")
+        eq = ""
+        if b["eqs"]:
+            eq = f", {b['eqs']} equations" + (f" ({b['eq_todo']} without latex)" if b["eq_todo"] else "")
+        print(f"batch {k} [{mark}] {b['spec']}  {b['done']}/{b['need']} items{eq}, {b['words']} words")
+        for u in b["units"]:
+            part = "" if u["whole"] else f"  [items {u['start']} .. {u['end']}]"
+            print(f"    {u['sid']:>4} {'  ' * (u['level'] - 1)}{u['title'][:56]}{part}  ({u['done']}/{u['need']})")
 
-    if not src.get("proofread") or missing:
+    w, py = _quote(work), _quote(script)
+    if not src.get("proofread") or glyphs:
         nxt = 'proofread source.json against pages/*.png (SKILL.md step 2), then set "proofread": true at its top level'
+        if glyphs:
+            top = ", ".join(f"{m} ×{n}" for m, n in glyphs.most_common(5))
+            ext = _quote(Path(script).with_name("extract_pdf.py"))
+            nxt += (f"\n  missing glyphs: {top}"
+                    f"\n  list them by font and code:  python {ext} fix-glyph {w} --list"
+                    f"\n  fix one group everywhere:    python {ext} fix-glyph {w} FONT:code <char>")
     elif not meta.get("profile"):
         nxt = "read the whole paper, write annot/meta.json with profile, glossary and draft overview (step 3)"
     elif total_done < total_items:
-        b = next(b for b in batches if sum(r["done"] for r in b) < sum(r["need"] for r in b))
-        ids = [r["id"] for r in b if r["done"] < r["need"]]
-        nxt = f"annotate {', '.join(ids)} (step 4), then run --check"
+        k, b = next((k, b) for k, b in enumerate(batches, 1) if b["done"] < b["need"])
+        files = ", ".join(f"annot/{f}.json" for f in b["files"])
+        nxt = (f"annotate batch {k} of {len(batches)} (step 4):"
+               f"\n  python {py} {w} --dump {b['spec']}"
+               f"\n  write the entries into {files} (if the file exists, add to it and keep the entries already there)"
+               f"\n  python {py} {w} --check --sections {b['spec']}")
     elif not meta.get("overview_final"):
         nxt = 'revise overview in meta.json (step 5), then set "overview_final": true'
     else:
-        nxt = "build the final HTML and clear all errors (step 6)"
+        nxt = f"build the final HTML and clear all errors (step 6):\n  python {py} {w}"
     print(f"\nNEXT: {nxt}")
     return 0
 
 
 def dump(work: Path, spec: str | None) -> int:
-    """Print the proofread text of some sections with item ids - the input for one annotation batch."""
+    """Print the proofread text of some sections or items, with ids - the input for one annotation batch."""
     src = json.loads((work / "source.json").read_text(encoding="utf-8"))
-    for sec in select_sections(src["sections"], spec):
+    picked, bad = select(src["sections"], spec)
+    for part in bad:
+        print(f"ERROR --dump: {part!r} names no section or item id, or runs backwards", file=sys.stderr)
+    for sec in picked:
         print(f"\n{'#' * (sec.get('level', 1) + 1)} [{sec['id']}] {sec.get('title', '')}\n")
         for it in sec["items"]:
-            body = it.get("text") or it.get("caption") or ""
+            body = it.get("text") or it.get("caption") or it.get("raw") or ""
             extra = f"  latex: {it['latex']}" if it.get("latex") else ""
             print(f"[{it.get('id', '')}] ({it['kind']}) {body}{extra}\n")
-    return 0
+    return 1 if bad else 0
 
 
 def main():
@@ -655,7 +811,7 @@ def main():
     if "--status" in argv or "--dump" in argv:
         sys.stdout.reconfigure(encoding="utf-8")
         if "--status" in argv:
-            sys.exit(status(Path(argv[0])))
+            sys.exit(status(Path(argv[0]), sys.argv[0]))
         i = argv.index("--dump")
         spec = argv[i + 1] if i + 1 < len(argv) else None
         sys.exit(dump(Path(argv[0]), spec))
@@ -665,9 +821,10 @@ def main():
     ap.add_argument("--allow-partial", action="store_true")
     ap.add_argument("--sections")
     ap.add_argument("--check", action="store_true")
+    ap.add_argument("--cdn", action="store_true")
     a = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
-    errors, warnings, out = build(a.work, a.out, a.allow_partial, a.sections, a.check)
+    errors, warnings, out = build(a.work, a.out, a.allow_partial, a.sections, a.check, a.cdn)
     for w in warnings:
         print("WARN ", w)
     for e in errors:

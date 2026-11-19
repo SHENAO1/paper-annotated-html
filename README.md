@@ -6,7 +6,7 @@
 - **右栏**：逐段中文批注，包括段落功能、逻辑角色、论证技巧或漏洞；
 - **页尾**：论证结构总览，包括逻辑骨架、一句话主张、最强处与最弱处、主张—证据对照和术语表。
 
-生成的 HTML 是单个文件，可以离线打开，图表和公式都已内嵌。支持三种体裁：人文论证型、实证型、工程设计验证型。
+生成的 HTML 是单个文件，断网也能完整显示：图表截图、公式渲染器 KaTeX 及其字体都内嵌在页面里；网页字体联网时才加载，断网时换成系统字体。支持四种体裁：人文论证型、实证型、工程设计验证型、定理证明型。
 
 > **English.** An agent skill that turns an academic paper (PDF) into a single offline HTML file for close reading: the English original with colour-coded argument highlights and a Chinese translation under each paragraph, Chinese margin notes on every paragraph, and an overview of the paper's argument structure. It uses the standard `SKILL.md` format, so it works in Claude Code, Codex, WorkBuddy and other agents that load skills from a folder.
 

@@ -36,7 +36,7 @@
 - `runin`（可选）：段首的行内小标题，比如 "Data collection." 或 "A. Setup."。它必须与 `text` 的开头逐字相同，渲染时加粗。不要把它从 `text` 里删掉。
 - 校对时可以合并、拆分、删除条目，也可以改 `text`。**id 一旦开始写批注就不要再改**，因为批注靠 id 对应。新增条目自己起一个不重复的 id（如 `S3.P2b`）。
 - `meta.authors / venue / year` 抽取时常为空，校对时从首页补全（显示在页头）。
-- `⟨?⟩` 是抽取失败的字形（常见：Ω、μ、≤、希腊字母），必须对照页面图改掉，否则构建报错。
+- `⟨?字体:编码⟩`（如 `⟨?RBLMI:02⟩`）是抽取失败的字形（常见：Ω、μ、≤、希腊字母、大定界符），必须对照页面图改掉，否则构建报错。同一字体的同一编码是同一个符号，用 `extract_pdf.py fix-glyph WORK_DIR --list` 列出分组，`fix-glyph WORK_DIR 字体:编码 字符` 一次替换整组。旧版抽取的工作目录里是不带字体的 `⟨?⟩`，只能逐个手改。
 
 ## annot/meta.json（全文级）
 
@@ -67,7 +67,7 @@
 }
 ```
 
-- `profile`：`argument` / `empirical` / `design`，见 `dimensions.md`。决定图例文字和骨架五步的名称。
+- `profile`：`argument` / `empirical` / `design` / `theory`，见 `dimensions.md`。决定图例文字和骨架五步的名称。
 - `course` 为空时页头只显示体裁徽章。
 - `glossary`：红色高亮的短语如果包含某个 term 或 alias（整词匹配，不区分大小写），鼠标悬停会显示 `zh + def`。术语表也会出现在总览末尾。
 - `refs` 可以写条目 id（`S3.P2`、`F4`、`TI`）或节 id（`S5`），会渲染成可点击跳转的链接。写错 id 会报错。
@@ -76,6 +76,8 @@
 - `overview_final`（meta.json 顶层字段）：全部段落批注完、总览修订完之后设为 `true`（第 5 步）。在此之前总览视为草稿。
 
 ## annot/S{n}.json（每节一个）
+
+一节按条目分成几批写时，各批的条目都放进同一个文件的 `items`，后写的批次往里添加，不要覆盖已有条目。
 
 ```json
 {
@@ -126,18 +128,29 @@
 ## 构建与校验
 
 ```bash
-python scripts/build_html.py WORK_DIR --status                      # 进度、分批方案和下一步该做什么
+python scripts/build_html.py WORK_DIR --status                      # 进度、分批方案和下一批的确切命令
 python scripts/build_html.py WORK_DIR --dump S4-S6                  # 打印这几节校对后的原文（带条目 id）
+python scripts/build_html.py WORK_DIR --dump S8.P1-S8.P12           # 也可以是一节里的一段条目
 python scripts/build_html.py WORK_DIR --check                       # 只校验，不输出文件
+python scripts/build_html.py WORK_DIR --check --sections S8.P1-S8.P12   # 只校验这一批
 python scripts/build_html.py WORK_DIR --allow-partial --sections S0-S2 --out WORK_DIR/preview.html
 python scripts/build_html.py WORK_DIR                               # 正式构建 → <pdf目录>/<标题>.annotated.html
+python scripts/build_html.py WORK_DIR --cdn                         # 公式从 CDN 加载，不内嵌 KaTeX
+python scripts/extract_pdf.py fix-glyph WORK_DIR --list             # 缺字标记按字体和编码分组
+python scripts/extract_pdf.py fix-glyph WORK_DIR RBLMI:02 Ω         # 替换整组
 ```
+
+`--sections` 和 `--dump` 的范围写法相同：逗号分隔，每项是节 id、条目 id，或按文档顺序的范围 `a-b`；范围终点是节 id 时包括该节的全部条目。
+
+默认会把 KaTeX 和它的字体内嵌进有公式的页面（约增加 600 KB），断网也能显示公式；没有公式的页面不内嵌。网页字体（Lora、思源等）不阻塞页面加载，断网时用系统字体。
+
+只有输出在 PDF 所在目录（默认位置）的正式构建才写 `built.json`；用 `--out` 输出到别处不算完成。
 
 **错误**（必须修复，否则不写出文件）包括：
 
 - 缺批注、缺译文、缺 note 字段，或 stage 不合法；
 - 高亮短语在原文中找不到，或颜色不合法；
-- 原文中残留 `⟨?⟩`；
+- 原文中残留缺字标记 `⟨?…⟩`；
 - 总览缺项，或 refs 指向不存在的 id；
 - JSON 语法错误。
 

@@ -56,6 +56,24 @@
         "rebuttal": "局限与权衡",
         "conclusion": "结论"
       }
+    },
+    "theory": {
+      "name": "定理证明型",
+      "hint": "控制、优化、信息论、通信、机器学习理论等以定理—证明为主、仿真为辅的论文",
+      "labels": {
+        "yellow": "定理与主要结论",
+        "red": "关键定义与假设",
+        "blue": "仿真与数值结果",
+        "green": "限制条件与保守性",
+        "purple": "证明技巧与构造"
+      },
+      "stages": {
+        "problem": "问题与设定",
+        "claim": "定理 / 主张",
+        "evidence": "证明与仿真",
+        "rebuttal": "假设与局限",
+        "conclusion": "结论"
+      }
     }
   }
 }

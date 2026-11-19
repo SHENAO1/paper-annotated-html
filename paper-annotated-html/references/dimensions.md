@@ -11,10 +11,12 @@
 | `argument` 论证型 | 推理、概念辨析、文本与案例解读 | 哲学、理论、法学、政策评论、文学批评、综述性论证 |
 | `empirical` 实证型 | 对现实世界数据的收集与分析 | 社会科学、心理学、医学、计算人文、带数据分析的 CS 论文 |
 | `design` 设计验证型 | 造出一个东西（电路、系统、算法、装置），再测它 | 电气、电子、机械、系统、算法设计与实验验证 |
+| `theory` 定理证明型 | 在明确的假设下证明定理，仿真只作演示 | 控制、优化、信息论、通信与信号处理理论、机器学习理论 |
 
 拿不准时这样判断：
 
-- 论文有"我们造了 / 提出了 X，并测得 Y"的结构，选 `design`。
+- 论文主要靠 Theorem / Lemma / Proposition 和证明立论，仿真或数值例子只用来演示定理，选 `theory`。
+- 论文有"我们造了 / 提出了 X，并测得 Y"的结构，选 `design`。提出算法后既有收敛性证明又有大量实验时，看结论主要靠哪一边：实验对比是主体选 `design`，定理是主体选 `theory`。
 - 论文有"我们收集了数据 D，分析发现 Y"的结构，选 `empirical`。
 - 其余选 `argument`。
 - 计算人文类论文（用语料、模型或统计方法回答人文问题）属于 `empirical`；只做文本细读和理论阐释的人文论文属于 `argument`。
@@ -38,7 +40,7 @@
 - **颜色分布要合理。** 某种颜色全文一次都没用会触发警告；这时要回头确认论文是否真的没有这一维度。例如工程论文几乎一定有局限或权衡，应当有绿色。
 - 有些段落确实无可标（纯过渡、致谢式的段落），可以 `"hl": []`，但这样的段落不应超过三分之一。
 
-## 3. 三种体裁的颜色定义
+## 3. 四种体裁的颜色定义
 
 ### argument 论证型
 
@@ -69,6 +71,22 @@
 | 蓝 | 实验与测量数据 | 测量值、仿真结果、与目标的数值对比 | "98.1% peak efficiency", "settling time below 2 ms at full load" |
 | 绿 | 局限、权衡与对比 | 未达标项、设计折中、和其他方案的比较、留给未来的问题、限定的适用范围 | "at the cost of higher switching loss", "We focus only on…", "Future work will…" |
 | 紫 | 设计与实验方法 | 设计决策及其理由、电路和结构的做法、测试方法与测试条件 | "modeled as a lumped RC network", "measured with a 1-GHz differential probe" |
+
+### theory 定理证明型
+
+| 色 | 图例 | 标什么 | 信号词 / 例子 |
+|---|---|---|---|
+| 黄 | 定理与主要结论 | 定理、引理、推论的结论部分，"能保证 X"的主张，对贡献的声明 | "the closed-loop system is asymptotically stable", "the error converges to zero in finite time" |
+| 红 | 关键定义与假设 | 问题设定里的定义、Assumption 的内容、定理成立的前提条件 | "Assumption 1: f is Lipschitz with constant L", "a Nussbaum-type function" |
+| 蓝 | 仿真与数值结果 | 仿真结果、数值例子、与已有方法的数值对比 | "the tracking error stays below 0.01", "converges within 2 s" |
+| 绿 | 限制条件与保守性 | 作者承认的保守性、假设难以验证、只在局部或特定参数下成立、与已有结果相比的不足、留给未来的问题 | "the condition is only sufficient", "may be conservative", "an open question is…" |
+| 紫 | 证明技巧与构造 | Lyapunov 函数的构造、关键不等式、变换与引理的用法、证明思路的概述 | "choose the Lyapunov candidate V = …", "by Young's inequality", "applying the comparison lemma" |
+
+theory 体裁的几条补充：
+
+- **假设本身标红，作者承认假设强标绿。** "Assumption 2: the disturbance is bounded" 标红；"Assumption 2 is restrictive in practice" 标绿。
+- 证明段落里标**关键的那一步**（构造、用了哪条不等式、哪里放缩），不标逐行推导。
+- 定理里的条件部分（"if … holds"）通常标红或不标，结论部分（"then …"）标黄。
 
 ## 4. 常见误区
 

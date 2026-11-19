@@ -1,6 +1,6 @@
 ---
 name: paper-annotated-html
-description: 把一篇学术论文（PDF）做成单个双栏批注精读 HTML：左栏是英文原文（按五类论证维度彩色高亮）加段下的中文意译，右栏是逐段中文批注（段落功能、逻辑角色、论证技巧或漏洞），底部是论证结构总览（逻辑骨架、一句话主张、最强处与最弱处）。用户给出论文 PDF 并提到精读、批注、双栏、论证结构、逐段分析、中英对照、论文翻译成网页、读书报告或课程阅读材料时，都要使用此技能；用户说 "annotate this paper"、"bilingual close reading" 或只说"帮我读这篇论文并做成 HTML"时也用。支持人文论证型、实证型、工程设计验证型三套维度。
+description: 把一篇学术论文（PDF）做成单个双栏批注精读 HTML：左栏是英文原文（按五类论证维度彩色高亮）加段下的中文意译，右栏是逐段中文批注（段落功能、逻辑角色、论证技巧或漏洞），底部是论证结构总览（逻辑骨架、一句话主张、最强处与最弱处）。用户给出论文 PDF 并提到精读、批注、双栏、论证结构、逐段分析、中英对照、论文翻译成网页、读书报告或课程阅读材料时，都要使用此技能；用户说 "annotate this paper"、"bilingual close reading" 或只说"帮我读这篇论文并做成 HTML"时也用。支持人文论证型、实证型、工程设计验证型、定理证明型四套维度。
 license: MIT
 metadata:
   version: "0.1.0"
@@ -16,7 +16,7 @@ metadata:
 - **主体每段一行**：
   - 左栏依次是英文原文（Lora 字体，五色高亮）、1px 分隔线、中文意译（米色底 `#f0ece2`，左侧细线）；
   - 右栏是批注卡片：段落功能、逻辑角色、论证技巧、潜在漏洞，再加一个骨架阶段标签；卡片左边的颜色取该段的主色。
-- **图、表、公式**：随原文出现。图表是截图，可以选择把表格转写成 HTML 表；公式用 KaTeX 渲染。
+- **图、表、公式**：随原文出现。图表是截图，可以选择把表格转写成 HTML 表；公式用 KaTeX 渲染，KaTeX 和它的字体都内嵌在页面里，断网也能显示。
 - **底部论证结构总览**：
   - 五步逻辑骨架，每步可点击跳回原文；
   - 一句话核心主张；
@@ -32,7 +32,7 @@ metadata:
 用户通常只说一句"把这篇论文做成双栏批注 HTML"。这就是完整的指令，按下面的流程**从头做到尾**：
 
 - **不要中途停下来问用户**：不问"要不要继续""先看看预览吗"，也不问可以用默认值解决的问题（课程信息没给就留空，体裁自己判断）。只有找不到 PDF 或 PDF 是扫描图、抽不出文字时才问。
-- **分批由脚本给出**：`build_html.py WORK --status` 会按篇幅把全文切成若干批（每批约 1800 词、不超过 12 个条目），并告诉你下一步做什么（`NEXT:` 行）。每批的原文用 `--dump` 打印出来，写完这几节的批注再进入下一批。不要一次读入全文再一口气写完，也不要把一节拆到两轮里写。
+- **分批由脚本给出**：`build_html.py WORK --status` 会按篇幅把全文切成若干批（每批约 1800 词、不超过 12 个条目，公式按半个算），并在 `NEXT:` 行给出这一批要执行的确切命令。短的节几节合成一批；一节太长时按条目切成几批（如 `S8.P1-S8.P12`），同一节的几批都写进同一个 `annot/S8.json`。照 `NEXT:` 做完一批再进入下一批，不要一次读入全文再一口气写完，也不要自己另行划分批次。
 - **每完成一步就落盘**：批注写进 `annot/S{n}.json`，进度标记写进 JSON（`source.json` 的 `"proofread": true`、`meta.json` 的 `"overview_final": true`）。所以即使上下文被压缩或会话中断，重新运行 `--status` 就能接着做，已完成的批次不要重写。
 - **每批之间只汇报一行进度**，比如"第 3/8 批完成（S7）"，然后直接开始下一批。
 
@@ -43,15 +43,17 @@ metadata:
 - `scripts/extract_pdf.py`：PDF → `source.json` 草稿、页面图、图表截图。也可以单独重新截取某张图。
 - `scripts/build_html.py`：
   - `--status`：查看进度、分批方案和下一步；
-  - `--dump S4-S6`：打印这几节校对后的原文（带条目 id）；
-  - `--check`：只校验；
+  - `--dump S4-S6`：打印这几节校对后的原文（带条目 id）；范围也可以是条目，如 `S8.P1-S8.P12`；
+  - `--check`：只校验；加 `--sections <批次>` 只校验这一批；
   - 不加参数：正式构建；
-  - `--allow-partial --sections`：预览部分章节。
+  - `--allow-partial --sections`：预览部分章节；
+  - `--cdn`：公式改从 CDN 加载 KaTeX，文件小约 600 KB，但断网时公式只显示 LaTeX 源码。
 
   正式构建（无错误、不带 `--allow-partial` / `--sections`）成功后，会在工作目录里写 `built.json`，记下生成的 HTML 文件名，作为"已完成"的标记。
 - `scripts/organize_papers.py LIBRARY [--dry-run]`：整理论文库，把论文分成 `done/`（已用本技能完成）和 `todo/`（未完成）两部分，见第 7 步。
-- `assets/profiles.json`：三种体裁的图例文字。
+- `assets/profiles.json`：四种体裁的图例文字。
 - `assets/template.html`：页面模板。
+- `assets/katex/`：KaTeX 0.16.9（MIT 许可），构建时内嵌进有公式的页面。
 - `references/`：
   - `dimensions.md`：选体裁、五色怎么标，**标高亮前必读**；
   - `translation.md`：译文风格，**写译文前必读**；
@@ -69,7 +71,7 @@ metadata:
 - 找到 PDF。如果用户只给了文件名，就在当前目录里找；当前目录下有 `papers/` 论文库时，也到 `papers/todo/` 里找。
 - **已有工作目录就续做**：如果 PDF 旁边已经有 `<slug>_work/`，先运行 `--status`，从 `NEXT:` 指出的步骤继续，不要重新抽取（重新抽取会覆盖校对结果）。
 - **课程信息**：用户提到了就写进 `meta.json` 的 `course`；没提到就留空。
-- **范围**：默认处理正文全部章节。参考文献、致谢、基金信息、作者简介、附录不做批注，校对时直接删掉；附录除非用户要求才保留。
+- **范围**：默认处理正文全部章节。参考文献、致谢、基金信息、作者简介不做批注，校对时直接删掉。附录一般也删掉，除非用户要求保留；但 `theory` 体裁（见 `references/dimensions.md`）的证明附录是论证的主体，默认保留并批注。
 
 ### 1. 抽取
 
@@ -81,7 +83,7 @@ python $SKILL/scripts/extract_pdf.py "paper.pdf"            # → <pdf目录>/<s
 
 - 版式判断（单栏还是双栏）；
 - 未拼接完整的段落；
-- `⟨?⟩` 的数量；
+- 缺字标记 `⟨?字体:编码⟩` 的数量，按字体和编码分组列出，每组附第一次出现的位置；
 - 被丢弃的行，按类型分别统计。
 
 ### 2. 校对（必须做，质量的一半在这里）
@@ -90,7 +92,14 @@ python $SKILL/scripts/extract_pdf.py "paper.pdf"            # → <pdf目录>/<s
 
 - **段落边界**：被分页或插图截断的段落要合并（报告里的"unfinished paragraph"），被误合并的要拆开。
 - **标题层级**：检查每节的 `title` 和 `level`。误识别成正文的标题要提出来，误识别成标题的正文要并回段落。"Keywords" 这类行应改为 `kind: "keywords"`，并入摘要所在的节，不要单独成节。段首的行内小标题（如 "Data collection."）留在 `text` 里，同时写进该条目的 `runin` 字段，渲染时会加粗。
-- **`⟨?⟩`**：对照页面图，改成正确字符（Ω、μ、≤、希腊字母等）。
+- **缺字 `⟨?字体:编码⟩`**：同一字体的同一编码就是同一个符号，所以按组修，不必逐个改。先列出分组，对照页面图看清每组第一次出现处是什么字符，再一次替换整组：
+
+  ```bash
+  python $SKILL/scripts/extract_pdf.py fix-glyph WORK --list
+  python $SKILL/scripts/extract_pdf.py fix-glyph WORK RBLMI:02 Ω      # "" 表示删掉这个标记
+  ```
+
+  公式里的缺字多半是大括号、根号之类的定界符，写 `latex` 时一并处理；组内个别位置不对的，再手工改。
 - **公式**：每个 `equation` 条目都要对照图片写出 `latex`。正文中的行内公式符号如果抽成了乱码，也要修正。
 - **图表截图**：逐个打开 `figures/*.png` 检查：有没有截掉内容，有没有混进正文或相邻的图。截得不对就重新截：
 
@@ -106,7 +115,7 @@ python $SKILL/scripts/extract_pdf.py "paper.pdf"            # → <pdf目录>/<s
 
 ### 3. 通读、定体裁、写总览草稿
 
-1. 通读全文（`--dump` 不带参数打印全部），按 `references/dimensions.md` 选定体裁（`argument` / `empirical` / `design`）。
+1. 通读全文（`--dump` 不带参数打印全部），按 `references/dimensions.md` 选定体裁（`argument` / `empirical` / `design` / `theory`）。
 2. 写 `WORK/annot/meta.json`，包括 `profile`、`title_zh`、`course`、`glossary`（8–20 个关键术语），以及 `overview` 的草稿。
 3. 先想清楚全文的论证链：问题是什么、主张是什么、证据是什么、作者回应了哪些反驳、得出什么结论。之后每段的"逻辑角色"都要挂在这条链上。总览草稿就是后面各批共同的参照，上下文被压缩后也靠它找回全局。
 
@@ -114,15 +123,15 @@ python $SKILL/scripts/extract_pdf.py "paper.pdf"            # → <pdf目录>/<s
 
 循环执行，直到 `--status` 不再提示批注：
 
-1. `python $SKILL/scripts/build_html.py WORK --status`，看 `NEXT:` 给出的这一批是哪几节。
-2. `python $SKILL/scripts/build_html.py WORK --dump S7-S8`，读这一批的原文。需要时再看一眼 `meta.json` 的总览草稿和术语表，保持术语和论证链一致。
-3. 每节写一个 `WORK/annot/S{n}.json`（格式见 `references/data-format.md`）。每个段落都要有以下三样：
+1. `python $SKILL/scripts/build_html.py WORK --status`，`NEXT:` 会给出这一批的三条命令：`--dump`、要写的文件、`--check --sections`。
+2. 照 `NEXT:` 运行 `--dump`（如 `--dump S7-S8` 或 `--dump S8.P13-S8.P24`），读这一批的原文。需要时再看一眼 `meta.json` 的总览草稿和术语表，保持术语和论证链一致。
+3. 每节写一个 `WORK/annot/S{n}.json`（格式见 `references/data-format.md`）。一节分成几批时，后面的批次把条目加进已有的文件，不要覆盖前面写好的条目。每个段落都要有以下三样：
    - `hl`：2–4 处高亮，每处是 `[逐字短语, 颜色]`，颜色含义随体裁而定；
    - `zh`：完整意译，遵循 `references/translation.md`；
    - `note`：`func` / `role` / `craft` / `gap` / `stage`，遵循 `references/annotation.md`。
 
    图注和表题都要翻译，公式要补 `latex`。
-4. `python $SKILL/scripts/build_html.py WORK --check`，修掉这一批里的错误（"短语找不到"之类），再回到第 1 步。还没写的批次报出的"no annotation entry"错误是正常的，留到后面。
+4. 照 `NEXT:` 运行 `--check --sections <这一批>`，修掉这一批里的错误（"短语找不到"之类），再回到第 1 步。只校验这一批，所以不会看到还没写的批次报出的"no annotation entry"。
 
 ### 5. 修订总览
 
@@ -139,6 +148,8 @@ python $SKILL/scripts/extract_pdf.py "paper.pdf"            # → <pdf目录>/<s
 ```bash
 python $SKILL/scripts/build_html.py WORK          # 默认输出 <pdf目录>/<标题>.annotated.html
 ```
+
+用 `--out` 输出到别的目录时，不会写 `built.json`，这篇论文也就不算完成，归档时不会移动它。
 
 - **错误**必须清零，构建脚本只有在没有错误时才会写出文件。
 - **警告**逐条判断：

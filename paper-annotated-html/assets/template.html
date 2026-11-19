@@ -6,8 +6,10 @@
 <title>%%DOC_TITLE%%</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=Lora:ital,wght@0,400;0,600;1,400&family=Noto+Sans+SC:wght@400;500;700&family=Noto+Serif+SC:wght@400;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
+<!-- web fonts load without blocking the page; offline, the system fonts in the stacks below are used -->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=Lora:ital,wght@0,400;0,600;1,400&family=Noto+Sans+SC:wght@400;500;700&family=Noto+Serif+SC:wght@400;600&display=swap" media="print" onload="this.media='all'">
+<noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=Lora:ital,wght@0,400;0,600;1,400&family=Noto+Sans+SC:wght@400;500;700&family=Noto+Serif+SC:wght@400;600&display=swap"></noscript>
+%%KATEX_CSS%%
 <style>
 :root {
   --navy: #16233f;
@@ -240,8 +242,7 @@ footer { max-width: 1360px; margin: 0 auto; padding: 24px 32px 48px; font-size: 
 %%OVERVIEW%%
 </main>
 <footer>%%FOOTER%%</footer>
-<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
-<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/contrib/auto-render.min.js"></script>
+%%KATEX_JS%%
 <script>
 (function () {
   var body = document.body;
@@ -282,7 +283,7 @@ footer { max-width: 1360px; margin: 0 auto; padding: 24px 32px 48px; font-size: 
   }
   window.addEventListener('scroll', onScroll, { passive: true });
   onScroll();
-  // maths (KaTeX from CDN; raw LaTeX stays visible when offline)
+  // maths (KaTeX inlined by build_html.py, or from the CDN with --cdn; raw LaTeX stays visible if it fails)
   window.addEventListener('load', function () {
     if (!window.katex) return;
     document.querySelectorAll('.eq[data-latex]').forEach(function (el) {

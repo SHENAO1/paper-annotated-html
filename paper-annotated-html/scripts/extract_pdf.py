@@ -9,6 +9,10 @@ Usage:
     python extract_pdf.py crop paper.pdf --page 4 --bbox x0,y0,x1,y1 --save WORK/figures/F2.png [--px]
         re-crop one figure/table; bbox in PDF points (as in source.json), or with --px in
         pixels of pages/page-NN.png (rendered at --dpi, default 110)
+    python extract_pdf.py fix-glyph WORK_DIR --list
+    python extract_pdf.py fix-glyph WORK_DIR RBLMI:02 Ω
+        missing glyphs are written as ⟨?FONT:code⟩; one font code is one symbol, so look up one
+        occurrence on the page image and replace every marker of that group at once ("" deletes)
 
 Writes into WORK_DIR (default: <pdf_dir>/<slug>_work/):
     source.json        sections -> items (para / figure / table / equation)
@@ -31,10 +35,11 @@ from pathlib import Path
 
 try:
     import fitz  # PyMuPDF
-except ImportError:  # pragma: no cover
-    sys.exit("PyMuPDF is required: pip install pymupdf")
+except ImportError:  # pragma: no cover - fix-glyph works without it
+    fitz = None
 
 MISSING = "⟨?⟩"  # marker for glyphs that have no usable unicode in the text layer
+MARKER_RE = re.compile(r"⟨\?([^⟩:]*):?([0-9A-Fa-f]*)⟩")  # ⟨?FONT:code⟩, or a bare ⟨?⟩ (older work dirs)
 LIGATURES = {"ﬀ": "ff", "ﬁ": "fi", "ﬂ": "fl", "ﬃ": "ffi", "ﬄ": "ffl", "ﬅ": "st", "ﬆ": "st"}
 COVER_HINTS = [
     "citation for published version", "link to publication", "general rights",
@@ -63,10 +68,50 @@ def span_text(span) -> str:
         if c in "\t\n\r":
             out.append(" ")
         elif o < 0x20 or o == 0xFFFD or 0xE000 <= o <= 0xF8FF:
-            out.append(MISSING)
+            out.append(glyph_marker(span.get("font", ""), o))
         else:
             out.append(c)
     return clean_text("".join(out))
+
+
+def glyph_marker(font: str, code: int) -> str:
+    """⟨?FONT:code⟩ - the font (subset prefix dropped) and code tell which symbol it was."""
+    font = re.sub(r"[^A-Za-z0-9-]", "", font.split("+", 1)[-1])[:24] or "font"
+    return f"⟨?{font}:{code:02X}⟩" if code < 256 else f"⟨?{font}:{code:04X}⟩"
+
+
+def marker_key(m: re.Match) -> str:
+    return f"{m.group(1)}:{m.group(2).upper()}" if m.group(1) else "?"
+
+
+def glyph_groups(src: dict) -> dict:
+    """key -> {n, para, eq, other, first: (item id, page, context)}, largest group first."""
+    groups = {}
+    for s in src.get("sections", []):
+        for it in s.get("items", []):
+            for field in ("text", "caption", "raw"):
+                v = it.get(field) or ""
+                for m in MARKER_RE.finditer(v):
+                    g = groups.setdefault(marker_key(m), {"n": 0, "para": 0, "eq": 0, "other": 0, "first": None})
+                    g["n"] += 1
+                    kind = it.get("kind")
+                    g["para" if kind in ("para", "keywords") else "eq" if kind == "equation" else "other"] += 1
+                    if g["first"] is None:
+                        ctx = v[max(0, m.start() - 30): m.end() + 30].replace("\n", " ")
+                        g["first"] = (it.get("id") or "?", it.get("page"), ctx)
+    return dict(sorted(groups.items(), key=lambda kv: -kv[1]["n"]))
+
+
+def glyph_report(groups: dict, work: str = "WORK_DIR") -> list:
+    lines = []
+    for key, g in groups.items():
+        where = ", ".join(f"{g[k]} {k}" for k in ("para", "eq", "other") if g[k])
+        iid, page, ctx = g["first"]
+        lines.append(f"  {key:<16} x{g['n']:<4} ({where})  first at {iid}"
+                     + (f" p{page}" if page else "") + f": ...{ctx}...")
+    if any(k != "?" for k in groups):
+        lines.append(f"  fix one group everywhere: python extract_pdf.py fix-glyph {work} FONT:code <char>")
+    return lines
 
 
 class Line:
@@ -643,7 +688,7 @@ def extract(pdf: Path, out: Path, skip_pages: set[int], dpi: int):
         m = EQNUM_RE.search(t)
         if m and l.x0 > left + 12 and len(t) < 120:
             close_para()
-            cur["items"].append({"kind": "equation", "number": m.group(1), "raw": t, "latex": ""})
+            cur["items"].append({"kind": "equation", "number": m.group(1), "raw": t, "latex": "", "page": l.page})
             prev_line = l
             continue
         start_new = para is None
@@ -693,7 +738,8 @@ def extract(pdf: Path, out: Path, skip_pages: set[int], dpi: int):
             n += 1
             it["id"] = f"{s['id']}.{'P' if it['kind'] == 'para' else it['kind'][0].upper()}{n}"
 
-    missing = sum(it.get("text", "").count(MISSING) for s in sections for it in s["items"])
+    missing = sum(len(MARKER_RE.findall(it.get("text", "") + it.get("caption", "") + it.get("raw", "")))
+                  for s in sections for it in s["items"])
     src = {
         "meta": {
             "title": title or pdf.stem, "authors": "", "venue": "", "year": "", "doi": "",
@@ -725,7 +771,10 @@ def extract(pdf: Path, out: Path, skip_pages: set[int], dpi: int):
     report += [
         f"body font size: {body_size}",
         f"paragraphs: {src['stats']['paragraphs']}, figures/tables cropped: {len(fig_index)}",
-        f"missing glyph markers {MISSING}: {missing}  (fix each one from the page image)",
+        f"missing glyph markers ⟨?FONT:code⟩: {missing}"
+        + ("  (one group = one symbol: check one occurrence on the page image, then fix-glyph the group)"
+           if missing else ""),
+        *glyph_report(glyph_groups(src), f'"{out}"' if " " in str(out) else str(out)),
         f"dropped lines: {dict(dropped)}  (small = footnotes/table cells/figure labels - check nothing important was lost)",
         f"reference lines skipped: {refs_lines}",
     ]
@@ -758,8 +807,66 @@ def crop_main(argv):
     print(f"saved {a.save}  bbox(pt)={[round(v, 1) for v in rect]}  -> update this bbox in source.json")
 
 
+def fix_glyph_main(argv) -> int:
+    ap = argparse.ArgumentParser(prog="extract_pdf.py fix-glyph",
+                                 description="List missing-glyph markers by font and code, or replace one group.")
+    ap.add_argument("work", type=Path)
+    ap.add_argument("key", nargs="?", help="FONT:code as shown by --list, e.g. RBLMI:02")
+    ap.add_argument("char", nargs="?", help='the symbol it stands for, e.g. Ω ("" deletes the marker)')
+    ap.add_argument("--list", action="store_true", help="list the groups and exit")
+    a = ap.parse_args(argv)
+    path = a.work / "source.json"
+    src = json.loads(path.read_text(encoding="utf-8"))
+    groups = glyph_groups(src)
+    if a.list or a.key is None:
+        print(f"{sum(g['n'] for g in groups.values())} missing-glyph marker(s) in {len(groups)} group(s)")
+        print("\n".join(glyph_report(groups, str(a.work))))
+        return 0
+    font, _, code = a.key.partition(":")
+    try:
+        want = (font.lower(), int(code, 16))
+    except ValueError:
+        want = None
+    if want is None or a.char is None:
+        sys.exit("usage: extract_pdf.py fix-glyph WORK_DIR FONT:code CHAR   (see --list for the groups)")
+    pattern = re.compile(r"⟨\?([^⟩:]+):([0-9A-Fa-f]+)⟩")
+    count = 0
+
+    def hit(m):
+        nonlocal count
+        if (m.group(1).lower(), int(m.group(2), 16)) == want:
+            count += 1
+            return a.char
+        return m.group()
+
+    def walk(node):
+        if isinstance(node, str):
+            return pattern.sub(hit, node)
+        if isinstance(node, list):
+            return [walk(x) for x in node]
+        if isinstance(node, dict):
+            return {k: walk(v) for k, v in node.items()}
+        return node
+
+    src = walk(src)
+    if not count:
+        print(f"no marker matches {a.key}; groups present:")
+        print("\n".join(glyph_report(groups, str(a.work))))
+        return 1
+    left = sum(g["n"] for g in glyph_groups(src).values())
+    if isinstance(src.get("stats"), dict):
+        src["stats"]["missing_glyphs"] = left
+    path.write_text(json.dumps(src, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(f"replaced {count} marker(s) {a.key} -> {a.char!r} in {path}; {left} marker(s) left")
+    return 0
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8")  # Windows consoles default to GBK/cp1252
+    if len(sys.argv) > 1 and sys.argv[1] == "fix-glyph":
+        sys.exit(fix_glyph_main(sys.argv[2:]))
+    if fitz is None:
+        sys.exit("PyMuPDF is required: pip install pymupdf")
     if len(sys.argv) > 1 and sys.argv[1] == "crop":
         return crop_main(sys.argv[2:])
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
