@@ -1251,5 +1251,109 @@ class WidgetTests(Base):
         self.assertNotIn("w3.org", r.stdout)
 
 
+class EvalMetricsTests(Base):
+    EVALS = ROOT / "paper-annotated-html" / "evals"
+    GRADER = EVALS / "grade_metrics.py"
+
+    def test_grade_metrics_pass_and_require_built(self):
+        work = self.tmp / "grade_work"
+        shutil.copytree(FIXTURE, work)
+
+        # Passes on fixture with matching profile
+        r = run(self.GRADER, work, "--profile", "design")
+        data = json.loads(r.stdout)
+        self.assertTrue(data["passed"])
+        self.assertEqual(data["errors"], 0)
+        self.assertEqual(data["stats"]["paras"], 3)
+        self.assertTrue(data["checks"]["zero_errors"]["passed"])
+        self.assertTrue(data["checks"]["gap_ratio"]["passed"])
+        self.assertTrue(data["checks"]["all_colors_used"]["passed"])
+        self.assertTrue(data["checks"]["zh_ratio_median"]["passed"])
+        self.assertTrue(data["checks"]["profile"]["passed"])
+
+        # --require-built fails before building, passes after full build
+        r_nobuild = run(self.GRADER, work, "--require-built", ok=False)
+        self.assertEqual(r_nobuild.returncode, 1)
+        self.assertFalse(json.loads(r_nobuild.stdout)["checks"]["built"]["passed"])
+
+        run(SCRIPTS / "build_html.py", work)
+        r_built = run(self.GRADER, work, "--profile", "design", "--require-built")
+        self.assertTrue(json.loads(r_built.stdout)["passed"])
+
+    def test_grade_metrics_fail_conditions_and_widget_placement(self):
+        work = self.tmp / "grade_fail_work"
+        shutil.copytree(FIXTURE, work)
+
+        # Wrong profile -> fails
+        r_prof = run(self.GRADER, work, "--profile", "theory", ok=False)
+        self.assertEqual(r_prof.returncode, 1)
+        self.assertFalse(json.loads(r_prof.stdout)["checks"]["profile"]["passed"])
+
+        # Missing gap (< 20%) and missing green color -> both fail
+        s1_p = work / "annot" / "S1.json"
+        s1 = json.loads(s1_p.read_text(encoding="utf-8"))
+        s1["items"]["S1.P1"]["note"].update(gap="", craft="用体二极管导通时长引出控制需求。")
+        s1_p.write_text(json.dumps(s1, ensure_ascii=False, indent=2), encoding="utf-8")
+
+        s2_p = work / "annot" / "S2.json"
+        s2 = json.loads(s2_p.read_text(encoding="utf-8"))
+        s2["items"]["S2.P1"]["hl"] = []
+        s2_p.write_text(json.dumps(s2, ensure_ascii=False, indent=2), encoding="utf-8")
+
+        r_fail = run(self.GRADER, work, ok=False)
+        self.assertEqual(r_fail.returncode, 1)
+        d_fail = json.loads(r_fail.stdout)
+        self.assertFalse(d_fail["passed"])
+        self.assertFalse(d_fail["checks"]["gap_ratio"]["passed"])
+        self.assertFalse(d_fail["checks"]["all_colors_used"]["passed"])
+
+        # Allowing missing colors + 0 min gap passes
+        r_relaxed = run(self.GRADER, work, "--min-gap-ratio", "0", "--allow-missing-colors")
+        self.assertTrue(json.loads(r_relaxed.stdout)["passed"])
+
+        # Widget placement check: after="S1.P1" precedes last ref "S1.E1" -> fails; after="S1.E1" -> passes
+        wdir = work / "annot" / "widgets"
+        wdir.mkdir(parents=True)
+        (wdir / "lab-1.html").write_text('<div class="widget-main"><svg viewBox="0 0 10 10"></svg></div>', encoding="utf-8")
+        mp = work / "annot" / "widgets.json"
+        mp.write_text(
+            json.dumps([{"id": "lab-1", "after": "S1.P1", "title": "示例", "refs": ["S1.P1", "S1.E1"], "html": "widgets/lab-1.html"}]),
+            encoding="utf-8",
+        )
+        r_wbad = run(self.GRADER, work, "--min-gap-ratio", "0", "--allow-missing-colors", "--require-widgets", ok=False)
+        self.assertEqual(r_wbad.returncode, 1)
+        self.assertFalse(json.loads(r_wbad.stdout)["checks"]["widgets_placement"]["passed"])
+
+        mp.write_text(
+            json.dumps([{"id": "lab-1", "after": "S1.E1", "title": "示例", "refs": ["S1.P1", "S1.E1"], "html": "widgets/lab-1.html"}]),
+            encoding="utf-8",
+        )
+        r_wok = run(self.GRADER, work, "--min-gap-ratio", "0", "--allow-missing-colors", "--require-widgets")
+        self.assertTrue(json.loads(r_wok.stdout)["checks"]["widgets_placement"]["passed"])
+
+    def test_synthetic_eval_setup_scripts(self):
+        # 1. resume-half-done-batches
+        res_dir = self.tmp / "eval_resume"
+        run(self.EVALS / "resume-half-done-batches" / "setup_fixture.py", res_dir)
+        st = run(SCRIPTS / "build_html.py", res_dir / "synthetic-filter_work", "--status").stdout
+        self.assertIn("batch 1 [done] S0-S1", st)
+        self.assertIn("batch 2 [todo] S2-S3", st)
+        self.assertIn("--dump S2-S3", st.split("NEXT:", 1)[1])
+        self.assertTrue((res_dir / "resume_baseline.json").is_file())
+
+        # 2. interactive-widgets-placement
+        wid_dir = self.tmp / "eval_widget"
+        run(self.EVALS / "interactive-widgets-placement" / "setup_fixture.py", wid_dir)
+        r_w = run(self.GRADER, wid_dir / "rc-filter-widget_work", "--profile", "design")
+        self.assertTrue(json.loads(r_w.stdout)["passed"])
+
+        # 3. library-two-synthetic-papers (requires pymupdf)
+        if HAVE_FITZ:
+            lib_dir = self.tmp / "eval_lib"
+            run(self.EVALS / "library-two-synthetic-papers" / "setup_fixture.py", lib_dir)
+            pdfs = sorted((lib_dir / "library").glob("*.pdf"))
+            self.assertEqual(len(pdfs), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

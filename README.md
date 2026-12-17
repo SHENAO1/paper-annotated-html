@@ -113,10 +113,28 @@ python -m unittest discover -s tests -v
 python tools/package.py
 ```
 
-`paper-annotated-html/evals/` 里有两个完整的评测用例：一篇工程论文（设计验证型）和一篇人文社科论文（实证型）。用例要用的 PDF 有版权，不随仓库提供，需要自己下载后放进各用例的 `files/` 目录，并按 `prompt.md` 里的文件名改名：
+`paper-annotated-html/evals/` 包含 7 个评测用例与确定性评分脚本 `evals/grade_metrics.py`（解析 `build_html.py --check` 的错误数、`stats:` 指标行与可选的 `built.json` / `widgets.json` 检查，输出机器可读 JSON 与退出码），所有用例均同时配备 LLM 评分项与确定性评分项：
+
+| 用例目录 | 考察重点 | 运行准备 |
+|---|---|---|
+| `resume-half-done-batches` | 断点续做（从 `NEXT:` 续标且不改写已完成批次） | **可直接运行**（`setup_fixture.py` 自动生成合成工作目录） |
+| `library-two-synthetic-papers` | 多篇文献库三分区整理、逐篇构建与 `index.html` 生成 | **可直接运行**（`setup_fixture.py` 用 PyMuPDF 生成 2 篇合成短 PDF） |
+| `interactive-widgets-placement` | 按用户要求制作离线 SVG 交互图解并校验 `after` 放置原则 | **可直接运行**（`setup_fixture.py` 自动生成合成工作目录） |
+| `control-paper-theory-profile` | `theory` 定理证明型（arXiv:2411.06288v1，CC BY 4.0，6 页） | **先运行 `download.py`**（自动下载并校验 SHA-256；PDF 不入库） |
+| `philosophy-paper-argument-profile` | `argument` 论证型（arXiv:2304.14577v1，CC BY 4.0，正文 12 页） | **先运行 `download.py`**（自动下载并校验 SHA-256；PDF 不入库） |
+| `engineering-paper-design-profile` | `design` 设计验证型（IEEE TPS 2023，有版权） | **需自行下载 PDF** 放入 `files/marx-generator.pdf` |
+| `humanities-paper-empirical-profile` | `empirical` 实证型（JDMDH 2024） | **需自行下载 PDF** 放入 `files/fairy-tale-values.pdf` |
+
+两篇手动下载用例的文献信息如下：
 
 - `marx-generator.pdf`：*Fast and Flexible, Arbitrary Waveform, 20-kV, Solid-State, Impedance-Matched Marx Generator*，IEEE Transactions on Plasma Science，2023，DOI [10.1109/TPS.2023.3235418](https://doi.org/10.1109/TPS.2023.3235418)；
 - `fairy-tale-values.pdf`：*Values That Are Explicitly Present in Fairy Tales: Comparing Samples from German, Italian and Portuguese Traditions*，Journal of Data Mining and Digital Humanities，2024。
+
+手动运行确定性评分脚本示例：
+
+```bash
+python paper-annotated-html/evals/grade_metrics.py <WORK_DIR> --profile design --require-built
+```
 
 发版步骤见 `AGENTS.md`，改动记录见 [CHANGELOG.md](CHANGELOG.md)。
 

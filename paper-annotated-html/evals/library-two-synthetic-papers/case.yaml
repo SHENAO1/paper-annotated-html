@@ -1,0 +1,10 @@
+schema_version: "1.1"
+name: library-two-synthetic-papers
+expected_outcome: |
+  Starting from a library/ folder holding two short self-authored synthetic PDFs
+  (adaptive-buck-note.pdf and kalman-filter-note.pdf), the agent runs organize_papers.py,
+  processes both papers end-to-end into library/.work/ and library/html/ with 0 errors,
+  and refreshes the offline bookshelf library/index.html linking both built HTML pages
+  and source PDFs. evals/grade_metrics.py passes on both work directories.
+context:
+  scaffold_script: place-files.sh

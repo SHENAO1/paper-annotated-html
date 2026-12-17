@@ -1,0 +1,13 @@
+schema_version: "1.1"
+name: interactive-widgets-placement
+expected_outcome: |
+  Starting from an already-annotated synthetic work directory (rc-filter-widget_work)
+  describing a first-order RC low-pass filter, the user explicitly requests an offline
+  interactive SVG widget for the cutoff frequency equation S1.E1 (explained by S1.P1
+  and S1.E1). The agent creates annot/widgets.json and annot/widgets/ files using
+  native SVG + JS and template CSS variables (no external URLs), attaches the widget
+  with after="S1.E1" (after the last item it explains, before S1.P2), lists S1.P1 and
+  S1.E1 in refs, and rebuilds the HTML with 0 errors. evals/grade_metrics.py passes
+  with --profile design --require-built --require-widgets.
+context:
+  scaffold_script: place-files.sh

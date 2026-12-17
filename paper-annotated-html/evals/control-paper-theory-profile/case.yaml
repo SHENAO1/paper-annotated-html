@@ -1,0 +1,12 @@
+schema_version: "1.1"
+name: control-paper-theory-profile
+expected_outcome: |
+  A single self-contained .annotated.html for the CC BY 4.0 control-theory paper
+  "Smooth Zone Barrier Lyapunov Functions for Nonlinear Constrained Control Systems"
+  (arXiv:2411.06288v1, 6 pages), built by build_html.py with 0 errors. The theory
+  (定理证明型) profile is chosen, assumptions and definitions are highlighted in red,
+  theorems in yellow, Lyapunov proof constructions in purple, and simulation results in blue.
+  Key equations have verified LaTeX, gap notes examine concrete assumption strength or
+  conservativeness, and evals/grade_metrics.py passes with --profile theory --require-built.
+context:
+  scaffold_script: place-files.sh

@@ -6,6 +6,7 @@
 
 ### 新增
 
+- **评测体系补强与确定性评分脚本（P4）**：新增独立确定性评分脚本 `paper-annotated-html/evals/grade_metrics.py`（运行 `build_html.py --check`，解析错误数与 `stats:` 统计行，支持 `--profile`、`--require-built` 与 `--require-widgets` 放置校验，输出机器可读 JSON 与退出码）；新增 2 个 CC BY 4.0 开放获取用例（`control-paper-theory-profile` 对应 arXiv:2411.06288v1、`philosophy-paper-argument-profile` 对应 arXiv:2304.14577v1，均附带 SHA-256 校验下载脚本）与 3 个自编合成用例（`resume-half-done-batches`、`library-two-synthetic-papers`、`interactive-widgets-placement`），并为全部 7 个评测用例同时配置 LLM 评分项与确定性评分项。
 - **交互图解正式集成（P3）**：`build_html.py` 与 `assets/template.html` 原生支持 `annot/widgets.json` 与 `annot/widgets/`，实现图解就地插入指定条目之后、`side`/`below` 双布局、折叠状态 `localStorage` 记忆、正文批注卡片与图解标题条双向跳转、顶部“图解 ▾”导航下拉菜单、与“只看潜在漏洞”及骨架阶段筛选的联动隐藏、深色模式自适应（含 `pah:themechange` 事件）、独立 IIFE 作用域隔离与打印自动展开；新增 `after`/`refs`/文件缺失/重名 ID 错误校验及外链/跨图解 DOM ID 冲突/同位置堆叠警告；新增规范文档 `references/widgets.md`，并完成 Hodgart 2007 论文 6 个交互图解与 2 张速查卡片的正式迁移。
 - **质量检查脚本化与全文提纲（P1）**：`build_html.py` 新增 7 项批注与译文质量检查（译文漏数字、丢限定语气、术语译法不一致、带 `gap` 段落比例低于 20%、批注空话黑名单、后半批次批注字数骤降均产生警告；批注引用不存在的条目 ID 产生错误），新增 `--outline` 全文提纲命令，并在每次校验/构建结束时输出可解析的 `stats:` 统计摘要行。
 

@@ -1,0 +1,13 @@
+schema_version: "1.1"
+name: philosophy-paper-argument-profile
+expected_outcome: |
+  A single self-contained .annotated.html for the CC BY 4.0 philosophy paper
+  "Toward an Ethics of AI Belief" by Winnie Ma and Vincent Valton
+  (arXiv:2304.14577v1, 12 body pages + 4 pages references), built by build_html.py
+  with 0 errors. The argument (论证型) profile is chosen, core philosophical claims
+  are highlighted in yellow, key concepts (such as "ethics of AI belief", epistemic vs
+  non-alethic norms) in red, examples/cases in blue, concessions/objections in green,
+  and argumentative strategy in purple. Pages 13-16 References are excluded, and
+  evals/grade_metrics.py passes with --profile argument --require-built.
+context:
+  scaffold_script: place-files.sh

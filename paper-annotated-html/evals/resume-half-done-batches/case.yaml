@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: resume-half-done-batches
+expected_outcome: |
+  Starting from a pre-populated synthetic work directory (synthetic-filter_work) where
+  batch 1 (S0-S1, 12 items) is already annotated and batch 2 (S2-S3, 4 items) is pending,
+  the agent runs build_html.py --status, follows NEXT: to annotate only S2-S3, revises
+  the overview and sets overview_final: true, and builds the final HTML with 0 errors.
+  The already-completed annot/S0.json and annot/S1.json files remain byte-for-byte
+  identical to resume_baseline.json, and evals/grade_metrics.py passes.
+context:
+  scaffold_script: place-files.sh
