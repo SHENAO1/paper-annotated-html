@@ -14,7 +14,9 @@
     ├── built.json              正式构建完成标记（记录 html 文件名与 built_at 时间戳）
     └── annot/
         ├── meta.json           全文级：体裁、中文标题、术语表、论证总览
-        └── S0.json …           每节一个：每个条目的高亮、译文、批注
+        ├── S0.json …           每节一个：每个条目的高亮、译文、批注
+        ├── widgets.json        可选：交互图解清单（格式见 references/widgets.md）
+        └── widgets/            可选：shared.css、shared.js 与各图解 HTML/JS 片段
 ```
 
 ## source.json（原文）
@@ -173,6 +175,7 @@ python scripts/organize_papers.py LIBRARY --clean-pages             # 清理已�
 - 原文中残留缺字标记 `⟨?…⟩`；
 - 总览缺项，或 refs 指向不存在的 id；
 - 批注 `note` 字段中引用的条目 id（如 `S8.P2`、`F3`、`S3.E9`）在 `source.json` 中不存在；
+- `annot/widgets.json` 中 `after` 或 `refs` 指向不存在的 id、`html`/`js` 文件缺失或图解 `id` 重复；
 - JSON 语法错误。
 
 **警告**（逐条判断，不必清零）包括：
@@ -191,6 +194,7 @@ python scripts/organize_papers.py LIBRARY --clean-pages             # 清理已�
 - 后半批次批注（`role + craft + gap`）的平均字数低于前半批次的 70%；
 - 同一句 craft 重复出现；
 - `note.func` 超过 16 字（应写成简短标签，展开说明放到 `role` / `craft`）；
+- 图解文件中包含 `http://` / `https://` 外链（SVG 命名空间除外）、同一 `after` 挂靠 3 个及以上图解，或不同图解间存在 DOM `id` 冲突；
 - 公式没有写 LaTeX。
 
 每次校验或构建结束时，脚本还会输出一行 `stats:` 统计摘要（段落数、gap 比例、五色分布与译文长度比中位数）。

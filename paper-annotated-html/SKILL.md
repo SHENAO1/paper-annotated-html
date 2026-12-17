@@ -36,7 +36,8 @@ metadata:
   - `dimensions.md`：选体裁与五色高亮规则，**标高亮前必读**；
   - `translation.md`：译文风格规范，**写译文前必读**；
   - `annotation.md`：批注与论证总览写法，**写批注前必读**；
-  - `data-format.md`：JSON 格式、校验规则与**全部脚本命令完整参数表**，**写 JSON 前必读**。
+  - `data-format.md`：JSON 格式、校验规则与**全部脚本命令完整参数表**，**写 JSON 前必读**；
+  - `widgets.md`：交互图解格式与放置规范，**仅在用户要求做图解时读**。
 
 依赖 Python 3.9+、`pymupdf`（及可选 `pillow`）；缺少时运行 `pip install -r $SKILL/requirements.txt`。
 
@@ -84,6 +85,10 @@ python $SKILL/scripts/extract_pdf.py "pdf/paper.pdf"
 ### 5. 修订总览
 
 全部段落完成后，修订 `meta.json` 的 `overview`：核对骨架 `refs` 指向真实条目、最强/最弱处与段落 `craft`/`gap` 呼应、`claims` 写 3–6 条。完成后在 `meta.json` 顶层加 `"overview_final": true`。
+
+### 5.5 交互图解（可选）
+
+仅在用户明确要求时，按 `references/widgets.md` 在 `annot/widgets.json` 与 `annot/widgets/` 下编写交互图解并就地挂靠到对应原文条目之后。
 
 ### 6. 构建与检查
 

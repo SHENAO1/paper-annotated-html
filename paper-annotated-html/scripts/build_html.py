@@ -9,10 +9,11 @@
     python build_html.py WORK_DIR --merge-annot S8 patch.json   incrementally merge items into annot/S8.json ("-" = stdin)
 
 Inputs (all inside WORK_DIR):
-    source.json        proofread source text (from extract_pdf.py, then corrected)
-    figures/*.png      figure / table crops referenced by source.json
-    annot/meta.json    profile, Chinese title, course, glossary, overview
-    annot/S<n>.json    one file per section: highlights, translation and note per item
+    source.json          proofread source text (from extract_pdf.py, then corrected)
+    figures/*.png        figure / table crops referenced by source.json
+    annot/meta.json      profile, Chinese title, course, glossary, overview
+    annot/S<n>.json      one file per section: highlights, translation and note per item
+    annot/widgets.json   optional interactive widgets manifest (files in annot/widgets/)
 
 --check          validate only, write nothing
 --cdn            load KaTeX from the CDN instead of inlining it (smaller file, needs a network to show maths)
@@ -315,6 +316,14 @@ NOTE_REF_MATH_RE = re.compile(r"\\\(.*?\\\)|\\\[.*?\\\]")
 NOTE_REF_RE = re.compile(r"(?<![A-Za-z0-9_])(S\d+[a-z]?\.[PEKF]\d+[a-z]?|F\d+[a-z]?)(?![A-Za-z0-9_])")
 F_SCORE_FOLLOW = re.compile(r"^\s*(?:-?\s*score|分数|值|指标)", re.I)
 
+WIDGET_EXT_URL_RE = re.compile(r"https?://(?!(?:www\.)?w3\.org/)[^\s\"'<>)]+", re.I)
+WIDGET_DOM_ID_RE = re.compile(r"""\bid\s*=\s*(?:"([^"]+)"|'([^']+)')""")
+TEMPLATE_RESERVED_IDS = frozenset({
+    "overview", "filter-gap", "filter-stage", "filter-empty", "reset-filters",
+    "toggle-dark", "lightbox", "lightbox-img", "lightbox-cap", "lightbox-close",
+    "widget-nav-btn", "widget-menu",
+})
+
 _ABBREV_END = re.compile(r"(?:\b(?:Fig|Figs|Eq|Eqs|Sec|Secs|Ref|Refs|No|Dr|Mr|Ms|Prof|vs|al|e\.g|i\.e|etc)|[A-Z])\.$")
 
 
@@ -515,6 +524,185 @@ def check_note(note, where, stages, errors, warnings, valid_ids=None):
                     errors.append(f"{where}: note.{k} references unknown item id {ref!r}")
 
 
+# ------------------------------------------------------------------ widgets
+def _check_widget_ext_urls(text: str, label: str, warnings: list):
+    urls = sorted(set(WIDGET_EXT_URL_RE.findall(text)))
+    if urls:
+        warnings.append(f"{label}: contains external URL ({', '.join(urls[:3])}) - may fail offline")
+
+
+def load_widgets(work: Path, item_ids: set, section_ids: set, colors: list, errors: list, warnings: list) -> dict:
+    """Load and validate optional ``annot/widgets.json`` and ``annot/widgets/*`` assets."""
+    empty = {"by_after": {}, "by_ref": {}, "list": [], "shared_css": "", "shared_js": ""}
+    annot_dir = work / "annot"
+    manifest = annot_dir / "widgets.json"
+    if not manifest.exists():
+        return empty
+    raw = load_json(manifest, errors, required=True)
+    if raw is None:
+        return empty
+    if isinstance(raw, dict) and isinstance(raw.get("widgets"), list):
+        items = raw["widgets"]
+    elif isinstance(raw, list):
+        items = raw
+    else:
+        errors.append("annot/widgets.json: must be a JSON array (or object with 'widgets' array)")
+        return empty
+
+    widgets_dir = annot_dir / "widgets"
+    shared_css = ""
+    shared_js = ""
+    css_path = widgets_dir / "shared.css"
+    if css_path.is_file():
+        shared_css = css_path.read_text(encoding="utf-8")
+        _check_widget_ext_urls(shared_css, "annot/widgets/shared.css", warnings)
+    js_path = widgets_dir / "shared.js"
+    if js_path.is_file():
+        shared_js = js_path.read_text(encoding="utf-8")
+        _check_widget_ext_urls(shared_js, "annot/widgets/shared.js", warnings)
+
+    seen_wids: set[str] = set()
+    after_counts: Counter = Counter()
+    dom_id_owner: dict[str, str] = {}
+    parsed = []
+
+    for idx, entry in enumerate(items):
+        where = f"annot/widgets.json[{idx}]"
+        if not isinstance(entry, dict):
+            errors.append(f"{where}: widget entry must be an object")
+            continue
+        wid = str(entry.get("id", "") or "").strip()
+        if not wid:
+            errors.append(f"{where}: widget 'id' is required")
+            continue
+        where = f"annot/widgets.json ({wid})"
+        if wid in seen_wids:
+            errors.append(f"{where}: duplicate widget id {wid!r}")
+            continue
+        if wid in item_ids or wid in section_ids or wid in TEMPLATE_RESERVED_IDS:
+            errors.append(f"{where}: widget id {wid!r} collides with an existing page or item id")
+            continue
+        seen_wids.add(wid)
+
+        after = str(entry.get("after", "") or "").strip()
+        if not after or after not in item_ids:
+            errors.append(f"{where}: 'after' references unknown item id {after!r}")
+
+        refs_raw = entry.get("refs", [])
+        if refs_raw is None:
+            refs_raw = []
+        if not isinstance(refs_raw, list):
+            errors.append(f"{where}: 'refs' must be a list of item ids")
+            refs = []
+        else:
+            refs = []
+            for r in refs_raw:
+                rs = str(r or "").strip()
+                if not rs:
+                    continue
+                if rs not in item_ids and rs not in section_ids:
+                    errors.append(f"{where}: 'refs' references unknown id {rs!r}")
+                else:
+                    refs.append(rs)
+
+        title = str(entry.get("title", "") or "").strip() or wid
+        color = str(entry.get("color", "") or "").strip()
+        if color and color not in colors:
+            errors.append(f"{where}: unknown color {color!r} (use {', '.join(colors)})")
+            color = ""
+        layout = str(entry.get("notes_layout", "side") or "side").strip()
+        if layout not in ("side", "below"):
+            errors.append(f"{where}: notes_layout must be 'side' or 'below' (got {layout!r})")
+            layout = "side"
+
+        html_rel = str(entry.get("html", "") or "").strip()
+        html_content = ""
+        if not html_rel:
+            errors.append(f"{where}: 'html' path is required")
+        else:
+            hp = annot_dir / html_rel
+            if not hp.is_file():
+                errors.append(f"{where}: html file missing ({html_rel})")
+            else:
+                html_content = hp.read_text(encoding="utf-8")
+                _check_widget_ext_urls(html_content, f"annot/{html_rel}", warnings)
+                for m in WIDGET_DOM_ID_RE.finditer(html_content):
+                    dom_id = m.group(1) or m.group(2)
+                    if not dom_id:
+                        continue
+                    if dom_id in TEMPLATE_RESERVED_IDS or dom_id in item_ids or dom_id in section_ids:
+                        warnings.append(f"{where}: DOM id {dom_id!r} in {html_rel} collides with page/item id")
+                    elif dom_id in dom_id_owner and dom_id_owner[dom_id] != wid:
+                        warnings.append(
+                            f"{where}: DOM id {dom_id!r} in {html_rel} conflicts with widget {dom_id_owner[dom_id]!r} "
+                            "- prefix widget DOM ids with the widget id"
+                        )
+                    else:
+                        dom_id_owner[dom_id] = wid
+
+        js_rel = str(entry.get("js", "") or "").strip()
+        js_content = ""
+        if js_rel:
+            jp = annot_dir / js_rel
+            if not jp.is_file():
+                errors.append(f"{where}: js file missing ({js_rel})")
+            else:
+                js_content = jp.read_text(encoding="utf-8")
+                _check_widget_ext_urls(js_content, f"annot/{js_rel}", warnings)
+
+        if after:
+            after_counts[after] += 1
+        parsed.append({
+            "id": wid,
+            "after": after,
+            "title": title,
+            "refs": refs,
+            "color": color,
+            "layout": layout,
+            "html": html_content,
+            "js": js_content,
+        })
+
+    for after_id, cnt in sorted(after_counts.items()):
+        if cnt >= 3:
+            warnings.append(f"annot/widgets.json: {cnt} widgets attached after {after_id!r} (>= 3) - consider spreading them across items")
+
+    for w in parsed:
+        if w["id"] in dom_id_owner and dom_id_owner[w["id"]] != w["id"]:
+            warnings.append(f"annot/widgets.json ({w['id']}): widget id collides with inner DOM id of {dom_id_owner[w['id']]!r}")
+
+    by_after: dict[str, list] = {}
+    by_ref: dict[str, list] = {}
+    for w in parsed:
+        by_after.setdefault(w["after"], []).append(w)
+        for r in w["refs"]:
+            by_ref.setdefault(r, []).append(w)
+    return {"by_after": by_after, "by_ref": by_ref, "list": parsed, "shared_css": shared_css, "shared_js": shared_js}
+
+
+def render_widget(w: dict) -> str:
+    cls = f" c-{esc(w['color'])}" if w["color"] else ""
+    refs_html = ""
+    if w["refs"]:
+        links = "".join(f'<a href="#{esc(r)}">{esc(r)}</a>' for r in w["refs"])
+        refs_html = f'<span class="widget-refs">对应原文：{links}</span>'
+    tag = "交互图解" if w["js"] else "速查卡片"
+    return (
+        f'<article class="widget-row{cls}" id="{esc(w["id"])}" data-after="{esc(w["after"])}">\n'
+        f'  <div class="widget-head">\n'
+        f'    <button type="button" class="widget-toggle" aria-expanded="true">'
+        f'<span class="widget-chev" aria-hidden="true">▾</span>'
+        f'<span class="widget-tag">{tag}</span>'
+        f'<span>{esc(w["title"])}</span></button>\n'
+        f'    {refs_html}\n'
+        f'  </div>\n'
+        f'  <div class="widget-body layout-{esc(w["layout"])}">\n'
+        f'{w["html"]}\n'
+        f'  </div>\n'
+        f'</article>'
+    )
+
+
 # ------------------------------------------------------------------ build
 def format_stats(stats: dict, colors: list[str]) -> str:
     n_paras = stats.get("paras", 0)
@@ -550,6 +738,9 @@ def build(work: Path, out: Path | None, allow_partial: bool, sections_spec: str 
     partial_view = (len(sections) != len(all_sections)
                     or any(s is not full[s["id"]] for s in sections))
     item_ids = {it.get("id") for s in all_sections for it in s["items"] if it.get("id")}
+    section_ids = {s["id"] for s in all_sections if s.get("id")}
+    widgets = load_widgets(work, item_ids, section_ids, colors, errors, warnings)
+    included_widgets: list[dict] = []
 
     # glossary tooltips for red highlights
     tips = {}
@@ -721,6 +912,13 @@ def build(work: Path, out: Path | None, allow_partial: bool, sections_spec: str 
             else:
                 continue
 
+            wlinks_html = ""
+            if iid and iid in widgets["by_ref"]:
+                wlinks = "".join(
+                    f'<a class="widget-jump" href="#{esc(w["id"])}">▶ 交互图解：{esc(w["title"])}</a>'
+                    for w in widgets["by_ref"][iid]
+                )
+                wlinks_html = f'<div class="widget-links">{wlinks}</div>'
             if note:
                 if note.get("craft"):
                     seen_craft[note["craft"].strip()] += 1
@@ -733,9 +931,11 @@ def build(work: Path, out: Path | None, allow_partial: bool, sections_spec: str 
                 stage_html = (f'<span class="stage {esc(stage)}">{esc(prof["stages"].get(stage, stage))}</span>'
                               if stage else "")
                 right = (f'<aside class="note {esc(card_color)}"><div class="head"><span class="func">'
-                         f'{esc(note.get("func", ""))}</span>{stage_html}</div><dl>{"".join(dl)}</dl></aside>')
+                         f'{esc(note.get("func", ""))}</span>{stage_html}</div><dl>{"".join(dl)}</dl>{wlinks_html}</aside>')
             elif kind == "para" and not a:
-                right = '<aside class="note pending">尚未批注</aside>'
+                right = f'<aside class="note pending">尚未批注{wlinks_html}</aside>'
+            elif wlinks_html:
+                right = f'<aside class="note widget-only">{wlinks_html}</aside>'
             else:
                 right = '<aside class="note" aria-hidden="true" style="visibility:hidden"></aside>'
             page_no = it.get("page")
@@ -755,6 +955,10 @@ def build(work: Path, out: Path | None, allow_partial: bool, sections_spec: str 
                 if str(note.get("gap", "") or "").strip():
                     row_attrs += ' data-gap="1"'
             rows.append(f'<div class="row"{row_attrs}><div class="src">{anchor}{left}</div>{right}</div>')
+            if iid and iid in widgets["by_after"]:
+                for w in widgets["by_after"][iid]:
+                    rows.append(render_widget(w))
+                    included_widgets.append(w)
         rows.append("</section>")
         body_parts.append("\n".join(rows))
 
@@ -860,11 +1064,12 @@ def build(work: Path, out: Path | None, allow_partial: bool, sections_spec: str 
                       f'<th>释义</th></tr></thead><tbody>{trs}</tbody></table></div>']
         parts.append("</section>")
         overview_html = "\n".join(parts)
-        nav.append('<a class="overview" href="#overview">论证总览</a>')
+        overview_nav = '<a class="overview" href="#overview">论证总览</a>'
     else:
         if not allow_partial:
             errors.append("meta.json: overview missing")
         overview_html = ""
+        overview_nav = ""
 
     if check_only:
         return errors, warnings, None
@@ -904,6 +1109,37 @@ def build(work: Path, out: Path | None, allow_partial: bool, sections_spec: str 
         f'<option value="{esc(st)}">{esc(prof["stages"][st])}</option>' for st in stages)
     footer = ("原文版权归原作者与出版方所有。本页为个人学习用的批注与译文，请勿公开传播。"
               + (" · 仅预览部分章节" if partial_view else ""))
+    widget_nav = ""
+    if included_widgets:
+        menu_items = "".join(
+            f'<a href="#{esc(w["id"])}">{esc(w["title"])}</a>' for w in included_widgets
+        )
+        widget_nav = (
+            '<div class="widget-nav">'
+            '<button type="button" class="widget-nav-btn" id="widget-nav-btn" aria-expanded="false" aria-controls="widget-menu">图解 ▾</button>'
+            f'<div class="widget-menu" id="widget-menu" hidden>{menu_items}</div>'
+            '</div>'
+        )
+    widget_css = ""
+    if included_widgets and widgets["shared_css"]:
+        widget_css = widgets["shared_css"].replace("</style", "<\\/style")
+    widget_js_parts = []
+    if included_widgets:
+        if widgets["shared_js"]:
+            safe_shared = widgets["shared_js"].replace("</script", "<\\/script")
+            widget_js_parts.append(f"<script>\n{safe_shared}\n</script>")
+        for w in included_widgets:
+            if w["js"]:
+                safe_js = w["js"].replace("</script", "<\\/script")
+                widget_js_parts.append(
+                    f'<script data-widget="{esc(w["id"])}">\n'
+                    f'(function (WIDGET_ROOT) {{\n'
+                    f'try {{\n{safe_js}\n}} catch (e) {{ if (window.console) console.error("widget {esc(w["id"])}:", e); }}\n'
+                    f'}})(document.getElementById({json.dumps(w["id"])}));\n'
+                    f'</script>'
+                )
+    widget_js = "\n".join(widget_js_parts)
+
     body_html = "\n".join(body_parts)
     has_math = any(x in body_html + overview_html for x in ('data-latex="', "\\(", "\\["))
     katex_css, katex_js = katex_assets(has_math, cdn, warnings)
@@ -916,9 +1152,13 @@ def build(work: Path, out: Path | None, allow_partial: bool, sections_spec: str 
             .replace("%%LEGEND%%", legend)
             .replace("%%STAGE_OPTIONS%%", stage_options)
             .replace("%%SECNAV%%", "".join(nav))
+            .replace("%%WIDGET_NAV%%", widget_nav)
+            .replace("%%OVERVIEW_NAV%%", overview_nav)
             .replace("%%FOOTER%%", footer)
             .replace("%%KATEX_CSS%%", katex_css)
             .replace("%%KATEX_JS%%", katex_js)
+            .replace("%%WIDGET_CSS%%", widget_css)
+            .replace("%%WIDGET_JS%%", widget_js)
             .replace("%%OVERVIEW%%", overview_html)
             .replace("%%BODY%%", body_html))  # paper text last, so a %%...%% inside it is never substituted
     if not errors or allow_partial:

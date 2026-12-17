@@ -998,5 +998,136 @@ class QualityCheckTests(Base):
         self.assertIn("stats: paras=3 gap=33.3% (1/3) colors=yellow:1,red:1,blue:1,green:1,purple:1 zh_ratio_median=", chk)
 
 
+class WidgetTests(Base):
+    def work_with_min_widget(self) -> Path:
+        work = self.tmp / "widget_work"
+        shutil.copytree(FIXTURE, work)
+        wdir = work / "annot" / "widgets"
+        wdir.mkdir(parents=True)
+        (wdir / "shared.css").write_text(".w-demo-svg { border: 1px solid var(--rule); }\n", encoding="utf-8")
+        (wdir / "shared.js").write_text("window.PAH_TEST_SHARED = true;\n", encoding="utf-8")
+        (wdir / "lab-1.html").write_text(
+            '<div class="widget-main">'
+            '<div class="widget-controls"><button type="button" id="lab-1-btn">Toggle</button></div>'
+            '<svg id="lab-1-svg" class="w-demo-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 40">'
+            '<rect id="lab-1-bar" x="10" y="10" width="40" height="20" fill="currentColor" /></svg>'
+            '</div>'
+            '<div class="widget-notes"><p>该图演示公式 \\(P_{loss}\\) 与死区时长 \\(t_d\\) 的线性关系。</p></div>',
+            encoding="utf-8",
+        )
+        (wdir / "lab-1.js").write_text(
+            "var btn = document.getElementById('lab-1-btn');\n"
+            "var bar = document.getElementById('lab-1-bar');\n"
+            "if (btn && bar) btn.addEventListener('click', function () { bar.setAttribute('width', '90'); });\n",
+            encoding="utf-8",
+        )
+        manifest = [
+            {
+                "id": "lab-1",
+                "after": "S1.E1",
+                "title": "死区损耗线性演示",
+                "refs": ["S1.P1", "S1.E1"],
+                "color": "blue",
+                "html": "widgets/lab-1.html",
+                "js": "widgets/lab-1.js",
+                "notes_layout": "side",
+            }
+        ]
+        (work / "annot" / "widgets.json").write_text(
+            json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        return work
+
+    def test_minimal_widget_insertion_links_and_isolation(self):
+        work = self.work_with_min_widget()
+        r = run(SCRIPTS / "build_html.py", work)
+        self.assertIn("0 error(s), 0 warning(s)", r.stdout)
+
+        marker = json.loads((work / "built.json").read_text(encoding="utf-8"))
+        page = (work.parent / marker["html"]).read_text(encoding="utf-8")
+
+        # Inserted immediately after S1.E1 row and before S2 section
+        pos_e1 = page.index('id="S1.E1"')
+        pos_w1 = page.index('<article class="widget-row c-blue" id="lab-1" data-after="S1.E1">')
+        pos_s2 = page.index('<section class="sec" id="S2"')
+        self.assertLess(pos_e1, pos_w1)
+        self.assertLess(pos_w1, pos_s2)
+
+        # Bidirectional links: jump pills on S1.P1 and S1.E1, plus back-links in widget header
+        self.assertIn('class="widget-jump" href="#lab-1">▶ 交互图解：死区损耗线性演示</a>', page)
+        self.assertIn('<span class="widget-refs">对应原文：<a href="#S1.P1">S1.P1</a><a href="#S1.E1">S1.E1</a></span>', page)
+
+        # Top nav dropdown present
+        self.assertIn('id="widget-nav-btn"', page)
+        self.assertIn('<a href="#lab-1">死区损耗线性演示</a>', page)
+
+        # Shared CSS/JS + IIFE isolated widget JS + layout-side
+        self.assertIn(".w-demo-svg", page)
+        self.assertIn("window.PAH_TEST_SHARED = true;", page)
+        self.assertIn('data-widget="lab-1"', page)
+        self.assertIn("layout-side", page)
+        self.assertNotIn("%%WIDGET_CSS%%", page)
+        self.assertNotIn("%%WIDGET_JS%%", page)
+        self.assertNotIn("%%WIDGET_NAV%%", page)
+
+        # Status does not count widgets as pending items
+        st = run(SCRIPTS / "build_html.py", work, "--status").stdout
+        self.assertIn("annotated: 4/4 items", st)
+
+    def test_widget_validation_errors(self):
+        work = self.work_with_min_widget()
+        mp = work / "annot" / "widgets.json"
+        # Bad after + bad ref + missing html + duplicate id
+        bad_manifest = [
+            {
+                "id": "lab-1",
+                "after": "S9.P9",
+                "title": "坏挂靠",
+                "refs": ["S9.P1"],
+                "html": "widgets/missing.html",
+            },
+            {
+                "id": "lab-1",
+                "after": "S1.E1",
+                "title": "重复 ID",
+                "refs": [],
+                "html": "widgets/lab-1.html",
+            },
+        ]
+        mp.write_text(json.dumps(bad_manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+        r = run(SCRIPTS / "build_html.py", work, "--check", ok=False)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("'after' references unknown item id 'S9.P9'", r.stdout)
+        self.assertIn("'refs' references unknown id 'S9.P1'", r.stdout)
+        self.assertIn("html file missing (widgets/missing.html)", r.stdout)
+        self.assertIn("duplicate widget id 'lab-1'", r.stdout)
+
+    def test_widget_warnings_external_url_dom_conflict_and_crowded_after(self):
+        work = self.work_with_min_widget()
+        wdir = work / "annot" / "widgets"
+        # Add an external CDN script link in lab-2.html and duplicate DOM id "lab-1-btn", plus 3 widgets on S1.E1
+        (wdir / "lab-2.html").write_text(
+            '<div class="widget-main"><button id="lab-1-btn">Dup</button>'
+            '<img src="https://example.com/chart.png" alt="ext"></div>',
+            encoding="utf-8",
+        )
+        (wdir / "lab-3.html").write_text('<div class="widget-main"><p>静态卡片</p></div>', encoding="utf-8")
+        manifest = [
+            {"id": "lab-1", "after": "S1.E1", "title": "图一", "refs": ["S1.E1"], "html": "widgets/lab-1.html", "js": "widgets/lab-1.js"},
+            {"id": "lab-2", "after": "S1.E1", "title": "图二", "refs": [], "html": "widgets/lab-2.html", "notes_layout": "below"},
+            {"id": "lab-3", "after": "S1.E1", "title": "图三", "refs": [], "html": "widgets/lab-3.html", "notes_layout": "below"},
+        ]
+        (work / "annot" / "widgets.json").write_text(
+            json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        r = run(SCRIPTS / "build_html.py", work, "--check")
+        self.assertIn("0 error(s)", r.stdout)
+        self.assertIn("contains external URL (https://example.com/chart.png)", r.stdout)
+        self.assertIn("DOM id 'lab-1-btn'", r.stdout)
+        self.assertIn("3 widgets attached after 'S1.E1'", r.stdout)
+        # Standard SVG namespace http://www.w3.org/2000/svg in lab-1.html must NOT trigger external URL warning
+        self.assertNotIn("w3.org", r.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
