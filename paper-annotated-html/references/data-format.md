@@ -135,6 +135,7 @@
 
 ```bash
 python scripts/build_html.py WORK_DIR --status                      # 进度、分批方案和下一批的确切命令
+python scripts/build_html.py WORK_DIR --outline                     # 输出全文提纲（节标题、首句、图注、表题、公式号）
 python scripts/build_html.py WORK_DIR --dump S4-S6                  # 打印这几节校对后的原文（带条目 id）
 python scripts/build_html.py WORK_DIR --dump S8.P1-S8.P12           # 也可以是一节里的一段条目
 python scripts/build_html.py WORK_DIR --merge-annot S8 patch.json   # 将本批条目增量合并进 annot/S8.json
@@ -170,15 +171,24 @@ python scripts/organize_papers.py LIBRARY --clean-pages             # 清理已�
 - 高亮短语在原文中找不到，或颜色不合法；
 - 原文中残留缺字标记 `⟨?…⟩`；
 - 总览缺项，或 refs 指向不存在的 id；
+- 批注 `note` 字段中引用的条目 id（如 `S8.P2`、`F3`、`S3.E9`）在 `source.json` 中不存在；
 - JSON 语法错误。
 
 **警告**（逐条判断，不必清零）包括：
 
 - 译文长度与原文不成比例：汉字数与英文词数之比低于 0.9，可能漏译；高于 3.2，可能注水；
+- 译文漏掉原文中的数字（含小数、百分号、科学计数；比较前自动规范化千分位逗号与全角数字）；
+- 原文含限定语气词（如 may、might、could、suggest、appear to、preliminary、likely）而译文缺少相应限定表达；
+- 术语表中的 `term` 或 `aliases` 在全文累计超过 2 段未按对应 `zh`（或其规范缩写）一致翻译；
 - 译文里残留没翻译的英文小写单词。括号、引号、方括号引文和 `\( \)` 行内公式里的词不算，带连字符的词和术语表里的词也不算。需要保留的术语，写成"中文（English）"；作为研究对象被讨论的英文词（语料词、检索词），加引号写成“faith”；
 - 某节只有关键词，应并入摘要所在的节；
 - 单段高亮超过 5 处，或覆盖超过 40% 的字数；
 - 某种颜色全文都没用过；
 - 超过 35% 的段落没有高亮；
+- 整篇论文带 `gap`（潜在漏洞）的段落比例低于 20%；
+- 批注 `role`、`craft`、`gap` 中出现泛泛空话（如"逻辑清晰""论证有力""数据充分""结构完整"等）；
+- 后半批次批注（`role + craft + gap`）的平均字数低于前半批次的 70%；
 - 同一句 craft 重复出现；
 - 公式没有写 LaTeX。
+
+每次校验或构建结束时，脚本还会输出一行 `stats:` 统计摘要（段落数、gap 比例、五色分布与译文长度比中位数）。

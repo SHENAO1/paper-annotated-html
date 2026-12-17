@@ -91,6 +91,7 @@ S=paper-annotated-html/scripts
 python $S/organize_papers.py papers                                 # 归拢三分区并刷新 index.html
 python $S/extract_pdf.py papers/pdf/paper.pdf                       # 抽取到 papers/.work/<slug>_work/
 python $S/build_html.py papers/.work/<slug>_work --status           # 进度、分批方案和下一步
+python $S/build_html.py papers/.work/<slug>_work --outline          # 全文提纲（通读用）
 python $S/build_html.py papers/.work/<slug>_work --merge-annot S1 patch.json  # 增量合并分批批注（"-" 走 stdin）
 python $S/build_html.py papers/.work/<slug>_work --check            # 只校验
 python $S/build_html.py papers/.work/<slug>_work                    # 正式构建 → papers/html/<标题>.annotated.html

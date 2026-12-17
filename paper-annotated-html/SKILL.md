@@ -44,6 +44,7 @@ metadata:
 - `scripts/extract_pdf.py`：PDF → `source.json` 草稿、页面图、图表截图。也可以单独重新截取某张图（`crop`）或按字体分组批量修复缺字（`fix-glyph`）。
 - `scripts/build_html.py`：
   - `--status`：查看进度、分批方案和下一步；
+  - `--outline`：输出全文提纲（节标题、每段首句、图注、表题和公式编号）；
   - `--dump S4-S6`：打印这几节校对后的原文（带条目 id）；范围也可以是条目，如 `S8.P1-S8.P12`；
   - `--merge-annot S8 patch.json`（或把路径写成 `-` 从标准输入读取 JSON）：把本批条目增量合并进 `annot/S8.json`，保留已有条目与节元数据，防止手工编辑覆盖前序批次；
   - `--check`：只校验；加 `--sections <批次>` 只校验这一批；
@@ -127,7 +128,7 @@ python $SKILL/scripts/extract_pdf.py "pdf/paper.pdf"        # → <库目录>/.w
 
 ### 3. 通读、定体裁、写总览草稿
 
-1. 通读全文（`--dump` 不带参数打印全部），按 `references/dimensions.md` 选定体裁（`argument` / `empirical` / `design` / `theory`）。
+1. 运行 `python $SKILL/scripts/build_html.py WORK --outline` 通读全文提纲，按 `references/dimensions.md` 选定体裁（`argument` / `empirical` / `design` / `theory`）。需要核对某节细节时再按节 `--dump`。
 2. 写 `WORK/annot/meta.json`，包括 `profile`、`title_zh`、`course`、`glossary`（8–20 个关键术语），以及 `overview` 的草稿。
 3. 先想清楚全文的论证链：问题是什么、主张是什么、证据是什么、作者回应了哪些反驳、得出什么结论。之后每段的"逻辑角色"都要挂在这条链上。总览草稿就是后面各批共同的参照，上下文被压缩后也靠它找回全局。
 

@@ -712,5 +712,291 @@ class PackagingTests(Base):
         self.assertTrue((ROOT / "paper-annotated-html" / "SKILL.md").is_file())
 
 
+class QualityCheckTests(Base):
+    def work_copy(self) -> Path:
+        work = self.tmp / "qc_work"
+        shutil.copytree(FIXTURE, work)
+        return work
+
+    def _edit_json(self, path: Path, fn):
+        data = json.loads(path.read_text(encoding="utf-8"))
+        fn(data)
+        path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    def test_missing_numbers_warning_trigger_and_clean(self):
+        work = self.work_copy()
+        self._edit_json(
+            work / "source.json",
+            lambda s: s["sections"][0]["items"][0].__setitem__(
+                "text",
+                "This synthetic paper tests 1,200 cycles at 98.1% peak efficiency with 1.5e-3 ripple and 0.05 error.",
+            ),
+        )
+        # Missing 1,200 and 98.1% -> warning triggers
+        self._edit_json(
+            work / "annot" / "S0.json",
+            lambda a: a["items"]["S0.P1"].update(
+                hl=[["peak efficiency", "blue"]],
+                zh="这篇示例论文在纹波为 1.5e-3、误差为 0.05 的条件下完成了多轮循环测试并取得了较高的峰值效率。",
+            ),
+        )
+        r = run(SCRIPTS / "build_html.py", work, "--check")
+        self.assertIn("0 error(s)", r.stdout)
+        self.assertIn("translation misses number(s)", r.stdout)
+        self.assertIn("1200", r.stdout)
+        self.assertIn("98.1%", r.stdout)
+
+        # Fullwidth digits, scientific LaTeX, and normalised % -> no missing-number warning
+        self._edit_json(
+            work / "annot" / "S0.json",
+            lambda a: a["items"]["S0.P1"].__setitem__(
+                "zh",
+                r"这篇示例论文完成了 １２００ 次循环测试，在纹波为 \(1.5 \times 10^{-3}\)、误差为 0.05 的条件下达到 98.1％ 峰值效率。",
+            ),
+        )
+        r_ok = run(SCRIPTS / "build_html.py", work, "--check")
+        self.assertNotIn("translation misses number(s)", r_ok.stdout)
+
+    def test_hedging_warning_trigger_and_clean(self):
+        work = self.work_copy()
+        self._edit_json(
+            work / "source.json",
+            lambda s: s["sections"][1]["items"][0].__setitem__(
+                "text",
+                "These preliminary measurements suggest that adaptive dead time may reduce light-load conduction loss.",
+            ),
+        )
+        # Dropped hedging -> warning triggers
+        self._edit_json(
+            work / "annot" / "S1.json",
+            lambda a: a["items"]["S1.P1"].update(
+                hl=[["adaptive dead time", "red"], ["reduce light-load conduction loss", "purple"]],
+                zh="这些测量结果证明自适应死区时间能够显著降低轻载时的导通损耗，并改善整体变换器效率表现。",
+            ),
+        )
+        r = run(SCRIPTS / "build_html.py", work, "--check")
+        self.assertIn("English uses hedging", r.stdout)
+
+        # Hedging preserved -> no hedging warning
+        self._edit_json(
+            work / "annot" / "S1.json",
+            lambda a: a["items"]["S1.P1"].__setitem__(
+                "zh",
+                "这些初步测量结果表明，自适应死区时间可能降低轻载时的导通损耗，并改善整体变换器效率表现。",
+            ),
+        )
+        r_ok = run(SCRIPTS / "build_html.py", work, "--check")
+        self.assertNotIn("English uses hedging", r_ok.stdout)
+
+        # Month "May 2026" alone must not trigger hedging warning
+        self._edit_json(
+            work / "source.json",
+            lambda s: s["sections"][1]["items"][0].__setitem__(
+                "text",
+                "In May 2026 the prototype ran continuously for ten hours at full load without thermal shutdown.",
+            ),
+        )
+        self._edit_json(
+            work / "annot" / "S1.json",
+            lambda a: a["items"]["S1.P1"].update(
+                hl=[["thermal shutdown", "red"], ["ran continuously", "purple"]],
+                zh="2026 年 5 月，该样机在满载条件下连续运行了十小时，期间未发生过热关断。",
+            ),
+        )
+        r_may = run(SCRIPTS / "build_html.py", work, "--check")
+        self.assertNotIn("English uses hedging", r_may.stdout)
+
+    def test_glossary_consistency_warning_trigger_and_threshold(self):
+        work = self.work_copy()
+        # Ensure all 3 paragraphs contain "dead time" and only 2 miss "死区时间" -> no warning (threshold > 2)
+        self._edit_json(
+            work / "source.json",
+            lambda s: (
+                s["sections"][0]["items"][0].__setitem__(
+                    "text", "This paper proposes a dead time controller for a small buck converter."
+                ),
+                s["sections"][1]["items"][0].__setitem__(
+                    "text", "Fixed dead time wastes energy because the body diode conducts longer than needed."
+                ),
+                s["sections"][2]["items"][0].__setitem__(
+                    "text", "Adaptive dead time improves efficiency on one prototype, but lacks temperature testing."
+                ),
+            ),
+        )
+        self._edit_json(
+            work / "annot" / "S0.json",
+            lambda a: a["items"]["S0.P1"].update(
+                hl=[["dead time controller", "yellow"], ["small buck converter", "blue"]],
+                zh="本文为小型降压变换器提出了一种间隔控制器，用于提升轻载工况下的运行表现。",
+            ),
+        )
+        self._edit_json(
+            work / "annot" / "S1.json",
+            lambda a: a["items"]["S1.P1"].update(
+                hl=[["body diode conducts longer", "red"], ["wastes energy", "purple"]],
+                zh="固定关断间隔会浪费能量，因为体二极管导通时间过长，增加了额外损耗。",
+            ),
+        )
+        self._edit_json(
+            work / "annot" / "S2.json",
+            lambda a: a["items"]["S2.P1"].update(
+                hl=[["lacks temperature testing", "green"]],
+                zh="自适应死区时间在一台样机上提高了效率，但仍缺少不同温度下的对比测试。",
+            ),
+        )
+        r_two = run(SCRIPTS / "build_html.py", work, "--check")
+        self.assertNotIn("inconsistently translated", r_two.stdout)
+
+        # Make the 3rd paragraph also drop "死区时间" -> 3 misses (> 2) triggers warning
+        self._edit_json(
+            work / "annot" / "S2.json",
+            lambda a: a["items"]["S2.P1"].__setitem__(
+                "zh", "自适应间隔控制在一台样机上提高了效率，但仍缺少不同温度下的对比测试。"
+            ),
+        )
+        r_three = run(SCRIPTS / "build_html.py", work, "--check")
+        self.assertIn("glossary term 'dead time'", r_three.stdout)
+        self.assertIn("inconsistently translated in 3 paragraphs", r_three.stdout)
+
+    def test_low_gap_ratio_warning_trigger_and_clean(self):
+        work = self.work_copy()
+        # Default fixture has 1/3 = 33.3% gap -> no warning
+        r_ok = run(SCRIPTS / "build_html.py", work, "--check")
+        self.assertNotIn("paragraphs have a gap note", r_ok.stdout)
+
+        # Remove the only gap (keep craft so note is valid) -> 0/3 = 0% < 20% warns
+        self._edit_json(
+            work / "annot" / "S1.json",
+            lambda a: a["items"]["S1.P1"]["note"].update(
+                gap="",
+                craft="用体二极管导通时长直接引出逐周期测量开关节点的动机。",
+            ),
+        )
+        r_low = run(SCRIPTS / "build_html.py", work, "--check")
+        self.assertIn("0 error(s)", r_low.stdout)
+        self.assertIn("only 0/3 (0%) paragraphs have a gap note (< 20%)", r_low.stdout)
+
+    def test_cliche_warning_trigger_and_clean(self):
+        work = self.work_copy()
+        r_ok = run(SCRIPTS / "build_html.py", work, "--check")
+        self.assertNotIn("uses generic cliché", r_ok.stdout)
+
+        self._edit_json(
+            work / "annot" / "S0.json",
+            lambda a: a["items"]["S0.P1"]["note"].__setitem__("craft", "本段逻辑清晰，论证有力，数据充分。"),
+        )
+        r_bad = run(SCRIPTS / "build_html.py", work, "--check")
+        self.assertIn("0 error(s)", r_bad.stdout)
+        self.assertIn("uses generic cliché", r_bad.stdout)
+        self.assertIn("逻辑清晰", r_bad.stdout)
+
+    def test_later_batches_shorter_warning_trigger_and_clean(self):
+        work = self.work_copy()
+        # Expand S1 into 20 paragraphs -> splits into 2 batches (12 + 8)
+        def grow_src(src):
+            sec = next(s for s in src["sections"] if s["id"] == "S1")
+            sec["items"] = [
+                {
+                    "id": f"S1.P{n}",
+                    "kind": "para",
+                    "page": 1,
+                    "text": f"The adaptive converter stage measures switching node ringing during interval {n} to shorten conduction loss.",
+                }
+                for n in range(1, 21)
+            ] + [sec["items"][1]]  # keep S1.E1
+        self._edit_json(work / "source.json", grow_src)
+
+        long_role = "通过测量开关节点振铃并按周期缩短体二极管导通时间，为后续第 2 节效率测试建立损耗模型基础。"
+        long_craft = "把硬件开关波形特征与轻载导通损耗直接挂钩，避免空泛描述控制收益。"
+        short_role = "补充说明。"
+        short_craft = "承接上文。"
+
+        def write_s1(short_later: bool):
+            items = {
+                "S1.E1": {
+                    "latex": "P_{loss} = V_f \\, I \\, t_d \\, f_s",
+                    "zh": "死区损耗与二极管压降、电流、死区时长和开关频率成正比。",
+                }
+            }
+            for n in range(1, 21):
+                is_later = short_later and n > 12
+                note = {
+                    "func": "说明损耗机理",
+                    "role": short_role if is_later else f"{long_role}（步骤 {n}）",
+                    "craft": f"{short_craft}（{n}）" if is_later else f"{long_craft}（条目 {n}）",
+                    "stage": "evidence",
+                }
+                if n % 4 == 1:
+                    note["gap"] = "未交代寄生电感波动对测量精度的影响。" if not is_later else "缺误差分析。"
+                items[f"S1.P{n}"] = {
+                    "hl": [["switching node ringing", "red"], ["shorten conduction loss", "purple"]],
+                    "zh": f"该自适应变换器级在区间 {n} 内测量开关节点振铃，以缩短体二极管导通损耗。",
+                    "note": note,
+                }
+            (work / "annot" / "S1.json").write_text(
+                json.dumps({"section": "S1", "title_zh": "引言", "items": items}, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+
+        write_s1(short_later=True)
+        r_bad = run(SCRIPTS / "build_html.py", work, "--check")
+        self.assertIn("0 error(s)", r_bad.stdout)
+        self.assertIn("later batches have shorter notes", r_bad.stdout)
+
+        write_s1(short_later=False)
+        r_ok = run(SCRIPTS / "build_html.py", work, "--check")
+        self.assertIn("0 error(s)", r_ok.stdout)
+        self.assertNotIn("later batches have shorter notes", r_ok.stdout)
+
+    def test_note_unknown_item_id_error_trigger_and_clean(self):
+        work = self.work_copy()
+        # Valid reference + F1 score + inline math \(F9\) -> 0 errors
+        self._edit_json(
+            work / "annot" / "S1.json",
+            lambda a: a["items"]["S1.P1"]["note"].__setitem__(
+                "gap", r"没有说明测量延迟，作者在 S2.P1 部分回应；若看 F1 分数或公式 \(F9\) 亦未给出量化。"
+            ),
+        )
+        r_ok = run(SCRIPTS / "build_html.py", work, "--check")
+        self.assertIn("0 error(s)", r_ok.stdout)
+
+        # Invalid reference S9.P9 and F99 -> errors (exit code 1)
+        self._edit_json(
+            work / "annot" / "S1.json",
+            lambda a: a["items"]["S1.P1"]["note"].__setitem__(
+                "gap", "作者在 S9.P9 和 F99 讨论了该问题，但缺少量化数据。"
+            ),
+        )
+        r_err = run(SCRIPTS / "build_html.py", work, "--check", ok=False)
+        self.assertNotEqual(r_err.returncode, 0)
+        self.assertIn("references unknown item id 'S9.P9'", r_err.stdout)
+        self.assertIn("references unknown item id 'F99'", r_err.stdout)
+
+    def test_outline_and_stats_summary_line(self):
+        work = self.work_copy()
+        # Make S0.P1 have a >25-word first sentence and add a synthetic figure caption to test --outline
+        long_sent = " ".join(f"word{i}" for i in range(1, 35)) + ". Second sentence should not appear."
+        self._edit_json(
+            work / "source.json",
+            lambda s: (
+                s["sections"][0]["items"][0].__setitem__("text", long_sent),
+                s["sections"][1]["items"].append(
+                    {"id": "F1", "kind": "figure", "page": 1, "image": "figures/F1.png", "caption": "Fig. 1. Measured efficiency curve."}
+                ),
+            ),
+        )
+        out = run(SCRIPTS / "build_html.py", work, "--outline").stdout
+        self.assertIn("## [S0] Abstract", out)
+        self.assertIn("word25…", out)
+        self.assertNotIn("word26", out)
+        self.assertNotIn("Second sentence", out)
+        self.assertIn("[F1] (figure) Fig. 1. Measured efficiency curve.", out)
+        self.assertIn("[S1.E1] (equation) (1)", out)
+
+        # Stats summary line on --check
+        chk = run(SCRIPTS / "build_html.py", FIXTURE, "--check").stdout
+        self.assertIn("stats: paras=3 gap=33.3% (1/3) colors=yellow:1,red:1,blue:1,green:1,purple:1 zh_ratio_median=", chk)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -3,6 +3,7 @@
 
     python build_html.py WORK_DIR [--out paper.html] [--allow-partial] [--sections S0,S1,S3-S5] [--check]
     python build_html.py WORK_DIR --status          progress per batch + the next action
+    python build_html.py WORK_DIR --outline         full-paper outline (headings, first sentences, captions, equations)
     python build_html.py WORK_DIR --dump S4-S6      proofread text of these sections, with item ids
     python build_html.py WORK_DIR --dump S8.P1-S8.P30   ... or of a run of items inside one big section
     python build_html.py WORK_DIR --merge-annot S8 patch.json   incrementally merge items into annot/S8.json ("-" = stdin)
@@ -28,6 +29,7 @@ import html
 import io
 import json
 import re
+import statistics
 import sys
 from collections import Counter
 from datetime import datetime
@@ -278,6 +280,166 @@ RESIDUE_FIX = ("translate them; English words discussed as words (corpus items, 
 ZH_NUMBERED = re.compile(r"^\s*(?:[一二三四五六七八九十]+[、.．]|第[一二三四五六七八九十百0-9]+[章节部分篇]|"
                          r"(?:[IVXL]+|[0-9]+(?:\.[0-9]+)*)(?:[.、．]|\s))")
 
+FW_TRANS = str.maketrans("０１２３４５６７８９．％－−–—", "0123456789.%----")
+THOUSAND_RE = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
+EN_NUM_RE = re.compile(
+    r"(?<![A-Za-z0-9_.])"
+    r"(?:\d+(?:\.\d+)?(?:[eE][+-]?\d+|\s*[×xX]\s*10\^?\{?[+-]?\d+\}?)|(?:\d+(?:\.\d+)?|\.\d+))%?"
+    r"(?![A-Za-z0-9_.])"
+)
+CN_DIGITS = {"零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "兩": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+CN_NUM_RE = re.compile(r"[零〇一二两兩三四五六七八九十百千]+(?:点[零〇一二三四五六七八九]+)?")
+CN_PERCENT_RE = re.compile(r"百分之([零〇一二两兩三四五六七八九十百千点]+)")
+ZH_SCI_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(?:\\times|×|x)\s*10\^\{?([+-]?\d+)\}?")
+
+HEDGE_EN_CS = re.compile(r"\bmay\b")
+HEDGE_EN_CI = re.compile(
+    r"\b(?:might|could|suggests?|suggested|suggesting|appears?\s+to|appeared\s+to|"
+    r"preliminary|likely|unlikely|perhaps|possibly|probably|seems?|seemed|presumably|tentatively|potentially)\b",
+    re.I,
+)
+HEDGE_ZH = re.compile(
+    r"可能|或许|也许|表明|显示|提示|暗示|似乎|看来|显得|好像|初步|早期|大概|大约|大致|"
+    r"倾向|有望|未必|不一定|潜在|推测|预计|往往|通常|有时|容易|较易|易于|可达|"
+    r"可视为|可表示|可写作|可定义|可看作|可被|可用于|可用来|建议|推荐|提出|设想"
+)
+
+CLICHE_PHRASES = (
+    "逻辑清晰", "论证有力", "论证充分", "数据充分", "结构完整",
+    "具有重要意义", "具有重要的意义", "条理清晰", "层次分明", "内容详实",
+    "内容充实", "分析深入", "分析透彻", "说服力强", "很有说服力",
+    "令人信服", "表达清晰", "语言精炼", "简洁明了", "论述充分",
+)
+
+NOTE_REF_MATH_RE = re.compile(r"\\\(.*?\\\)|\\\[.*?\\\]")
+NOTE_REF_RE = re.compile(r"(?<![A-Za-z0-9_])(S\d+[a-z]?\.[PEKF]\d+[a-z]?|F\d+[a-z]?)(?![A-Za-z0-9_])")
+F_SCORE_FOLLOW = re.compile(r"^\s*(?:-?\s*score|分数|值|指标)", re.I)
+
+_ABBREV_END = re.compile(r"(?:\b(?:Fig|Figs|Eq|Eqs|Sec|Secs|Ref|Refs|No|Dr|Mr|Ms|Prof|vs|al|e\.g|i\.e|etc)|[A-Z])\.$")
+
+
+def _cn_to_num(s: str) -> str | None:
+    if "点" in s:
+        ip, fp = s.split("点", 1)
+        iv = _cn_to_num(ip) if ip else "0"
+        if iv is None:
+            return None
+        fd = "".join(str(CN_DIGITS[c]) for c in fp if c in CN_DIGITS)
+        return f"{iv}.{fd}" if fd else iv
+    total, cur, unit_seen = 0, 0, False
+    for ch in s:
+        if ch in CN_DIGITS:
+            cur = CN_DIGITS[ch]
+        elif ch == "十":
+            unit_seen = True
+            total += (cur if cur else 1) * 10
+            cur = 0
+        elif ch == "百":
+            unit_seen = True
+            total += (cur if cur else 1) * 100
+            cur = 0
+        elif ch == "千":
+            unit_seen = True
+            total += (cur if cur else 1) * 1000
+            cur = 0
+    total += cur
+    if not unit_seen and len(s) > 1:
+        return "".join(str(CN_DIGITS[c]) for c in s if c in CN_DIGITS)
+    return str(total)
+
+
+def _norm_num_text(text: str) -> str:
+    return THOUSAND_RE.sub("", text.translate(FW_TRANS))
+
+
+def _canonical_num(tok: str) -> str:
+    s = tok.replace(" ", "").lower()
+    m = re.match(r"^(\d+(?:\.\d+)?)(?:×|x)10\^?\{?([+-]?\d+)\}?$", s)
+    if m:
+        return f"{m.group(1)}e{int(m.group(2))}"
+    m = re.match(r"^(\d+(?:\.\d+)?)e([+-]?\d+)$", s)
+    if m:
+        return f"{m.group(1)}e{int(m.group(2))}"
+    if s.startswith("."):
+        s = "0" + s
+    return s
+
+
+def missing_numbers(en: str, zh: str) -> list[str]:
+    """Return numeric tokens present in ``en`` that cannot be found in ``zh`` after normalisation."""
+    en_norm = _norm_num_text(en)
+    zh_norm = _norm_num_text(zh)
+    zh_nums: set[str] = set()
+    for m in re.finditer(r"(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?%?", zh_norm):
+        tok = _canonical_num(m.group(0))
+        zh_nums.add(tok)
+        zh_nums.add(tok.rstrip("%"))
+    for m in ZH_SCI_RE.finditer(zh_norm):
+        zh_nums.add(f"{m.group(1)}e{int(m.group(2))}")
+        zh_nums.add(m.group(1))
+    for m in CN_NUM_RE.finditer(zh_norm):
+        val = _cn_to_num(m.group(0))
+        if val is not None:
+            zh_nums.add(val)
+    for m in CN_PERCENT_RE.finditer(zh_norm):
+        val = _cn_to_num(m.group(1))
+        if val is not None:
+            zh_nums.add(val + "%")
+            zh_nums.add(val)
+
+    has_pct_zh = ("%" in zh) or ("％" in zh) or ("百分" in zh)
+    missing: list[str] = []
+    seen: set[str] = set()
+    for m in EN_NUM_RE.finditer(en_norm):
+        raw = m.group(0)
+        cn = _canonical_num(raw)
+        if cn in zh_nums:
+            continue
+        if cn.endswith("%") and cn[:-1] in zh_nums and has_pct_zh:
+            continue
+        if raw not in seen:
+            seen.add(raw)
+            missing.append(raw)
+    return missing
+
+
+def _is_glossary_acronym(t: str) -> bool:
+    return " " not in t and sum(1 for c in t if c.isupper()) >= 2 and re.fullmatch(r"[A-Za-z0-9\-/]+", t) is not None
+
+
+def _is_math_symbol_alias(t: str) -> bool:
+    return bool(re.search(r"[α-ωΑ-Ω_\\^()]", t))
+
+
+def _prepare_glossary_checks(glossary: list) -> list[dict]:
+    entries = []
+    for g in glossary or []:
+        zh_raw = str(g.get("zh") or "").strip()
+        if not zh_raw:
+            continue
+        zh_opts = {zh_raw.replace(" ", "")}
+        stripped = re.sub(r"[（(][^）)]*[）)]", "", zh_raw).strip()
+        if stripped:
+            zh_opts.add(stripped.replace(" ", ""))
+            for part in re.split(r"[/、；;]", stripped):
+                part = part.strip().replace(" ", "")
+                if len(part) >= 2:
+                    zh_opts.add(part)
+        raw_terms = [t.strip() for t in [g.get("term", "")] + list(g.get("aliases") or []) if t and t.strip()]
+        match_patterns = []
+        for t in raw_terms:
+            if _is_glossary_acronym(t):
+                zh_opts.add(t)
+                if t.lower().endswith("-like"):
+                    zh_opts.add(t[:-5])
+            if not _is_math_symbol_alias(t):
+                flags = 0 if (t.isupper() and len(t) <= 5) else re.I
+                match_patterns.append(re.compile(r"(?<![A-Za-z0-9])" + re.escape(t) + r"(?![A-Za-z0-9])", flags))
+        if match_patterns:
+            entries.append({"term": g.get("term", ""), "zh": zh_raw, "patterns": match_patterns,
+                            "zh_opts": zh_opts, "misses": []})
+    return entries
+
 
 def residue_words(zh: str, allow: set) -> list:
     """Lowercase English words left in a translation, outside brackets, quotes, citations and inline maths."""
@@ -307,6 +469,13 @@ def check_zh(zh: str, en: str, where: str, errors: list, warnings: list, allow: 
     stray = residue_words(zh, allow)
     if stray:
         warnings.append(f"{where}: zh keeps English words untranslated ({', '.join(stray[:8])}) - {RESIDUE_FIX}")
+    miss_nums = missing_numbers(en, zh)
+    if miss_nums:
+        warnings.append(f"{where}: translation misses number(s) from English ({', '.join(miss_nums[:8])}) - keep all values and percentages")
+    en_hedges = HEDGE_EN_CS.findall(en) + HEDGE_EN_CI.findall(en)
+    if en_hedges and not HEDGE_ZH.search(zh):
+        uniq_h = sorted({h.lower() for h in en_hedges})
+        warnings.append(f"{where}: English uses hedging ({', '.join(uniq_h[:5])}) but zh has no hedging expression - preserve the author's certainty")
 
 
 def glyph_fix(marker: str) -> str:
@@ -317,7 +486,7 @@ def glyph_fix(marker: str) -> str:
     return "fix it from the page image"
 
 
-def check_note(note, where, stages, errors, warnings):
+def check_note(note, where, stages, errors, warnings, valid_ids=None):
     if not isinstance(note, dict):
         errors.append(f"{where}: note missing")
         return
@@ -330,11 +499,34 @@ def check_note(note, where, stages, errors, warnings):
         errors.append(f"{where}: note.stage must be one of {', '.join(stages)} (got {note.get('stage')!r})")
     if len(str(note.get("func", ""))) > 16:
         warnings.append(f"{where}: note.func should be a short label (≤16 chars), put explanation in role/craft")
+    for k in ("role", "craft", "gap"):
+        txt = str(note.get(k, "") or "")
+        hits = [c for c in CLICHE_PHRASES if c in txt]
+        if hits:
+            warnings.append(f"{where}: note.{k} uses generic cliché ({', '.join(hits)}) - replace with paper-specific analysis")
+    if valid_ids is not None:
+        for k in ("func", "role", "craft", "gap"):
+            txt = NOTE_REF_MATH_RE.sub(" ", str(note.get(k, "") or ""))
+            for m in NOTE_REF_RE.finditer(txt):
+                ref = m.group(1)
+                if ref.startswith("F") and F_SCORE_FOLLOW.match(txt[m.end():]):
+                    continue
+                if ref not in valid_ids:
+                    errors.append(f"{where}: note.{k} references unknown item id {ref!r}")
 
 
 # ------------------------------------------------------------------ build
+def format_stats(stats: dict, colors: list[str]) -> str:
+    n_paras = stats.get("paras", 0)
+    n_gap = stats.get("gap_count", 0)
+    gap_pct = (n_gap / n_paras) if n_paras else 0.0
+    col_str = ",".join(f"{c}:{stats.get('colors', {}).get(c, 0)}" for c in colors)
+    med = stats.get("zh_ratio_median", 0.0)
+    return f"stats: paras={n_paras} gap={gap_pct:.1%} ({n_gap}/{n_paras}) colors={col_str} zh_ratio_median={med:.2f}"
+
+
 def build(work: Path, out: Path | None, allow_partial: bool, sections_spec: str | None, check_only: bool,
-          cdn: bool = False):
+          cdn: bool = False, stats_out: dict | None = None):
     errors, warnings = [], []
     profiles = json.loads((ASSETS / "profiles.json").read_text(encoding="utf-8"))
     colors, stages = profiles["colors"], profiles["stages"]
@@ -373,6 +565,10 @@ def build(work: Path, out: Path | None, allow_partial: bool, sections_spec: str 
     color_use = Counter()
     no_hl = 0
     n_paras = 0
+    n_gap = 0
+    zh_ratios: list[float] = []
+    para_note_len: dict[str, int] = {}
+    glossary_checks = _prepare_glossary_checks(meta.get("glossary", []) or [])
     seen_craft = Counter()
     body_parts, nav = [], []
     first_l1 = None
@@ -453,10 +649,25 @@ def build(work: Path, out: Path | None, allow_partial: bool, sections_spec: str 
                 left = f'<p class="{en_cls}">{render_en(text, spans, tips, len(runin))}</p>'
                 if a:
                     check_zh(a.get("zh", ""), text, where, errors, warnings, allow)
+                    if kind == "para":
+                        zh_text = a.get("zh", "") or ""
+                        en_words = len(EN_WORD.findall(text))
+                        if en_words > 0 and zh_text.strip():
+                            zh_ratios.append(len(CJK.findall(zh_text)) / en_words)
+                        if zh_text.strip() and glossary_checks:
+                            zh_ns = zh_text.replace(" ", "")
+                            for gchk in glossary_checks:
+                                if any(pat.search(text) for pat in gchk["patterns"]):
+                                    if not any(opt in zh_ns for opt in gchk["zh_opts"]):
+                                        gchk["misses"].append(iid)
                 if a.get("zh"):
                     left += f'\n<hr class="split"><p class="zh">{esc(a["zh"])}</p>'
                 if kind == "para" and a and not allow_partial or (kind == "para" and note is not None):
-                    check_note(note, where, stages, errors, warnings)
+                    check_note(note, where, stages, errors, warnings, valid_ids=item_ids)
+                if kind == "para" and isinstance(note, dict):
+                    if str(note.get("gap", "") or "").strip():
+                        n_gap += 1
+                    para_note_len[iid] = sum(len(str(note.get(k, "") or "").strip()) for k in ("role", "craft", "gap"))
                 dominant = Counter()
                 for x, b, color, _ in spans:
                     dominant[color] += b - x
@@ -494,7 +705,7 @@ def build(work: Path, out: Path | None, allow_partial: bool, sections_spec: str 
                 left = f'<figure>{caption}{media}</figure>' if kind == "table" else f'<figure>{media}{caption}</figure>'
                 card_color = "blue" if prof_key != "argument" else ""
                 if note is not None:
-                    check_note(note, where, stages, errors, warnings)
+                    check_note(note, where, stages, errors, warnings, valid_ids=item_ids)
             elif kind == "equation":
                 latex = a.get("latex") or it.get("latex") or ""
                 num = it.get("number", "")
@@ -554,9 +765,44 @@ def build(work: Path, out: Path | None, allow_partial: bool, sections_spec: str 
                 warnings.append(f"colour {c} ({prof['labels'][c]}) is never used - check the paper really has none")
         if n_paras and no_hl / n_paras > 0.35:
             warnings.append(f"{no_hl}/{n_paras} paragraphs have no highlight")
+        if n_paras and n_gap / n_paras < 0.20:
+            warnings.append(f"only {n_gap}/{n_paras} ({n_gap / n_paras:.0%}) paragraphs have a gap note (< 20%) - check for unexamined weaknesses")
+        batches = plan_batches(src, work / "annot")
+        batch_avgs = []
+        for b in batches:
+            lens = [para_note_len[c["id"]] for u in b["units"] for c in u["cells"]
+                    if c["kind"] == "para" and c["id"] in para_note_len]
+            if lens:
+                batch_avgs.append(sum(lens) / len(lens))
+        if len(batch_avgs) >= 2:
+            mid = len(batch_avgs) // 2
+            first_avg = sum(batch_avgs[:mid]) / mid
+            second_avg = sum(batch_avgs[mid:]) / (len(batch_avgs) - mid)
+            if first_avg > 0 and second_avg < 0.7 * first_avg:
+                warnings.append(
+                    f"later batches have shorter notes (second half avg {second_avg:.0f} chars vs "
+                    f"first half {first_avg:.0f} chars, {second_avg / first_avg:.0%}) - keep later batches thorough"
+                )
+    for gchk in glossary_checks:
+        if len(gchk["misses"]) > 2:
+            sample = ", ".join(gchk["misses"][:5]) + ("…" if len(gchk["misses"]) > 5 else "")
+            warnings.append(
+                f"glossary term {gchk['term']!r} ({gchk['zh']}) inconsistently translated in "
+                f"{len(gchk['misses'])} paragraphs ({sample})"
+            )
     for craft, n in seen_craft.items():
         if n > 1 and len(craft) > 6:
             warnings.append(f"same craft note repeated {n}x: {craft[:40]!r} - make each note specific")
+    if stats_out is not None:
+        stats_out.clear()
+        stats_out.update(
+            paras=n_paras,
+            gap_count=n_gap,
+            gap_ratio=(n_gap / n_paras) if n_paras else 0.0,
+            colors={c: color_use[c] for c in colors},
+            zh_ratio_median=statistics.median(zh_ratios) if zh_ratios else 0.0,
+            color_order=list(colors),
+        )
 
     # ---- overview
     ov = meta.get("overview") or {}
@@ -823,7 +1069,8 @@ def status(work: Path, script: str = "build_html.py") -> int:
                     f"\n  list them by font and code:  python {ext} fix-glyph {w} --list"
                     f"\n  fix one group everywhere:    python {ext} fix-glyph {w} FONT:code <char>")
     elif not meta.get("profile"):
-        nxt = "read the whole paper, write annot/meta.json with profile, glossary and draft overview (step 3)"
+        nxt = (f"read the full outline, write annot/meta.json with profile, glossary and draft overview (step 3):"
+               f"\n  python {py} {w} --outline")
     elif total_done < total_items:
         k, b = next((k, b) for k, b in enumerate(batches, 1) if b["done"] < b["need"])
         files = ", ".join(f"annot/{f}.json" for f in b["files"])
@@ -848,6 +1095,58 @@ def status(work: Path, script: str = "build_html.py") -> int:
     else:
         nxt = f"build the final HTML and clear all errors (step 6):\n  python {py} {w}"
     print(f"\nNEXT: {nxt}")
+    return 0
+
+
+def _first_sentence(text: str, max_words: int = 25) -> str:
+    clean = " ".join(str(text or "").split())
+    if not clean:
+        return ""
+    sent = clean
+    for m in re.finditer(r"[.!?](?:\s+|$)", clean):
+        end = m.start() + 1
+        prefix = clean[:end]
+        if clean[m.start()] == "." and _ABBREV_END.search(prefix):
+            continue
+        sent = prefix
+        break
+    words = sent.split()
+    if len(words) > max_words:
+        return " ".join(words[:max_words]) + "…"
+    return sent
+
+
+def outline(work: Path) -> int:
+    """Print a compact paper outline: section headings, first sentences (~25 words), captions, and equation numbers."""
+    src_path = work / "source.json"
+    if not src_path.is_file():
+        print(f"ERROR --outline: missing source.json in {work}", file=sys.stderr)
+        return 1
+    src = json.loads(src_path.read_text(encoding="utf-8"))
+    sections = src.get("sections", [])
+    counts = Counter(it.get("kind", "") for s in sections for it in s.get("items", []))
+    print(f"paper: {src.get('meta', {}).get('title', '')}")
+    print(f"outline: {len(sections)} sections, {counts['para']} paras, {counts['figure']} figures, "
+          f"{counts['table']} tables, {counts['equation']} equations")
+    for sec in sections:
+        print(f"\n{'#' * (sec.get('level', 1) + 1)} [{sec['id']}] {sec.get('title', '')}")
+        for it in sec.get("items", []):
+            iid = it.get("id", "")
+            kind = it.get("kind", "")
+            if kind in ("para", "keywords"):
+                snippet = _first_sentence(it.get("text", ""), max_words=25)
+                tag = " (keywords)" if kind == "keywords" else ""
+                print(f"  [{iid}]{tag} {snippet}")
+            elif kind in ("figure", "table"):
+                cap = " ".join(str(it.get("caption", "")).split())
+                print(f"  [{iid}] ({kind}) {cap}")
+            elif kind == "equation":
+                num = str(it.get("number", "") or "").strip()
+                if num:
+                    print(f"  [{iid}] (equation) ({num})")
+                else:
+                    raw = " ".join(str(it.get("raw", "")).split())[:60]
+                    print(f"  [{iid}] (equation) {raw}")
     return 0
 
 
@@ -984,11 +1283,13 @@ def merge_annot(work: Path, section_id: str, patch_source: str) -> int:
 
 def main():
     argv = sys.argv[1:]
-    if "--status" in argv or "--dump" in argv or "--merge-annot" in argv:
+    if "--status" in argv or "--outline" in argv or "--dump" in argv or "--merge-annot" in argv:
         sys.stdout.reconfigure(encoding="utf-8")
         sys.stderr.reconfigure(encoding="utf-8")
         if "--status" in argv:
             sys.exit(status(Path(argv[0]), sys.argv[0]))
+        if "--outline" in argv:
+            sys.exit(outline(Path(argv[0])))
         if "--dump" in argv:
             i = argv.index("--dump")
             spec = argv[i + 1] if i + 1 < len(argv) else None
@@ -1008,12 +1309,15 @@ def main():
     ap.add_argument("--cdn", action="store_true")
     a = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
-    errors, warnings, out = build(a.work, a.out, a.allow_partial, a.sections, a.check, a.cdn)
+    stats: dict = {}
+    errors, warnings, out = build(a.work, a.out, a.allow_partial, a.sections, a.check, a.cdn, stats_out=stats)
     for w in warnings:
         print("WARN ", w)
     for e in errors:
         print("ERROR", e)
     print(f"{len(errors)} error(s), {len(warnings)} warning(s)")
+    if stats:
+        print(format_stats(stats, stats.get("color_order", ["yellow", "red", "blue", "green", "purple"])))
     if out and (not errors or a.allow_partial):
         size = out.stat().st_size / 1024
         print(f"wrote {out} ({size:.0f} KB)")
