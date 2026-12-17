@@ -1194,6 +1194,56 @@ class QualityCheckTests(Base):
         self.assertIn("0 error(s)", r.stdout)
         self.assertIn("English uses hedging", r.stdout)
 
+    def test_p5pre_procedural_whitelist_and_existential_there_may_be(self):
+        for expr in (
+            "A dual-loop architecture may be employed to track the subcarrier.",
+            "The receiver may be structured as two coupled stages.",
+            "A tighter bound could, in principle, be established using this lemma.",
+            "The correlation matrix may be expanded into four sub-blocks.",
+            "There may be 'sine-BOC' or 'cosine-BOC'.",
+            "In high-order modulation, there may be several secondary peaks.",
+        ):
+            self.assertEqual(build_html.find_en_hedges(expr), [], f"{expr!r} must not trigger hedging")
+
+        # Existing true positives must remain detected
+        for expr in (
+            "The drift may be caused by temperature changes.",
+            "Tracking performance in noise seems satisfactory.",
+            "This discrepancy could be explained by quantization noise.",
+        ):
+            self.assertTrue(build_html.find_en_hedges(expr), f"{expr!r} must still trigger hedging")
+
+    def test_p5pre_hedge_zh_principle_and_benke(self):
+        # 1. "原则上" satisfies HEDGE_ZH even when English hedging is detected
+        en_princ = "This method could, in principle, outperform the conventional correlator."
+        self.assertTrue(build_html.find_en_hedges(en_princ))
+        errors, warnings = [], []
+        build_html.check_zh("该方法原则上优于传统相关器。", en_princ, "S1/S1.P1", errors, warnings)
+        self.assertFalse(any("hedging" in w for w in warnings), warnings)
+
+        # Also check the exact "could, in principle, be established" + "原则上" pair
+        errors, warnings = [], []
+        build_html.check_zh(
+            "原则上可通过分段构造实现该界限。",
+            "This bound could, in principle, be established by piecewise construction.",
+            "S1/S1.P1",
+            errors,
+            warnings,
+        )
+        self.assertFalse(any("hedging" in w for w in warnings), warnings)
+
+        # 2. "本可" satisfies HEDGE_ZH for counterfactual "could otherwise"
+        en_exploit = "The loop could otherwise exploit the extra bandwidth to reduce jitter."
+        self.assertTrue(build_html.find_en_hedges(en_exploit))
+        errors, warnings = [], []
+        build_html.check_zh("环路本可利用额外带宽来降低抖动。", en_exploit, "S1/S1.P1", errors, warnings)
+        self.assertFalse(any("hedging" in w for w in warnings), warnings)
+
+        # Dropping "本可" / hedging must still trigger warning
+        errors, warnings = [], []
+        build_html.check_zh("环路利用额外带宽来降低抖动。", en_exploit, "S1/S1.P1", errors, warnings)
+        self.assertTrue(any("hedging" in w for w in warnings), warnings)
+
 
 class WidgetTests(Base):
     def work_with_min_widget(self) -> Path:

@@ -17,6 +17,7 @@
 
 ### 修复
 
+- **限定语气检查零散误报修正（P5-pre）**：`build_html.py` 在 `NON_HEDGE_MODAL_RE` 的流程性动词白名单中补充 `employed`、`structured`、`established`、`expanded`，将存在句 `there may be` 排除出限定语气误报，并在 `HEDGE_ZH` 补充“原则上”“本可”，同时保留 `may be caused by`、`seems satisfactory` 等真阳性检出。
 - **质量检查边界与图解放置规则修正（P4-fix）**：`build_html.py` 的数字正则 `EN_NUM_RE` 放行后接非数字句点以捕获句末数字（如 `in 2021.`、`p = 0.03.`），`GARBLE_NUM_PREFIX_RE` 收紧为要求字母/数学符号后紧跟连续两个运算符（如 `-=`、`=-`）以免漏检 `N=1200`、`p=0.03`、`K=2.5`、`B=8 MHz` 等正常赋值，`NON_HEDGE_MODAL_RE` 将被动语态排除由任意过去分词收窄为流程性动词白名单（保留 `may be caused by`、`may be biased`、`could be explained by` 等认知限定检出）；`evals/grade_metrics.py` 的 `_check_widgets` 改为校验 `refs` 非空时 `after` 须为 `refs` 中的一项且不早于 `refs` 首个条目，并同步更新 `references/widgets.md`、`references/data-format.md` 与 `evals/interactive-widgets-placement/` 评分说明。
 - **P1 质量检查误报与漏报修正（P1-fix）**：数字检查跳过方括号引文编号、前导零多位数与 PDF 抽取的高密度数学乱码，同时支持译文 `\( \)` 内的数字与百分号；限定语气检查排除 `we may`、`as may be` 与 `may/could be + 过去分词` 等程序性情态表达，并收紧中文限定词表 `HEDGE_ZH` 移除“提出、建议、通常、可用于、可被”等普通词。
 

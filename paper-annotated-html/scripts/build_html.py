@@ -302,10 +302,11 @@ _PROCEDURAL_PP = (
     "generated|computed|calculated|obtained|used|applied|adopted|implemented|realised|realized|"
     "performed|approximated|extended|expressed|written|rewritten|defined|chosen|selected|"
     "described|derived|combined|replaced|constructed|designed|evaluated|formulated|"
-    "modeled|modelled|represented|simplified|solved|specified|substituted|transformed"
+    "modeled|modelled|represented|simplified|solved|specified|substituted|transformed|"
+    "employed|structured|established|expanded"
 )
 NON_HEDGE_MODAL_RE = re.compile(
-    rf"\bwe\s+may\b|\bas\s+may\s+be\b|"
+    rf"\bwe\s+may\b|\bas\s+may\s+be\b|\bthere\s+may\s+be\b|"
     rf"\b(?:may|could)(?:\s*,\s*[^,]{{1,24}},\s*|\s+(?:(?:also|then|not|only|easily|directly|further|simply|conveniently|readily|even|still|now)\s+)*)"
     rf"be\s+(?:[a-z]+ly\s+)?(?:{_PROCEDURAL_PP})\b",
     re.I,
@@ -317,7 +318,7 @@ HEDGE_EN_CI = re.compile(
     re.I,
 )
 HEDGE_ZH = re.compile(
-    r"可能|或许|也许|似乎|看来|显得|好像|初步|大概|大致|未必|不一定|有望|推测|预计|倾向|潜在|表明|提示|暗示"
+    r"可能|或许|也许|似乎|看来|显得|好像|初步|大概|大致|未必|不一定|有望|推测|预计|倾向|潜在|表明|提示|暗示|原则上|本可"
 )
 
 CLICHE_PHRASES = (
