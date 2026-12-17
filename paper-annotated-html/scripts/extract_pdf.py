@@ -643,6 +643,7 @@ def extract(pdf: Path, out: Path, skip_pages: set[int], dpi: int):
         para = None
 
     # left margin per (page,col) to detect first-line indents
+    trailing_floats = []
     for l in ordered:
         if l.kind == "body":
             key = (l.page, l.col)
@@ -653,6 +654,7 @@ def extract(pdf: Path, out: Path, skip_pages: set[int], dpi: int):
             pitches.append(b.y0 - a.y0)
     pitch = statistics.median(pitches) if pitches else body_size * 1.2
 
+    trailing_floats = []
     for l in ordered:
         if l.kind in ("header", "figtext", "caption_cont", "title"):
             dropped[l.kind] += 1
@@ -669,9 +671,10 @@ def extract(pdf: Path, out: Path, skip_pages: set[int], dpi: int):
                                  "note": "crop failed - crop manually"})
             continue
         if l.kind == "caption_done":
+            fid = l.text
+            cur["items"].append(dict(fig_index[fid]))
             if in_refs:
-                continue
-            cur["items"].append(dict(fig_index[l.text]))
+                trailing_floats.append((fid, l.page, cur))
             continue
         t = l.text
         lvl = heading_level(l, body_size)
@@ -758,6 +761,11 @@ def extract(pdf: Path, out: Path, skip_pages: set[int], dpi: int):
                 it["kind"] = "keywords"
     # ids
     sections = [s for s in sections if s["items"] or s["level"] == 1]
+    placed_figs = {it.get("id") for s in sections for it in s["items"] if it.get("kind") in ("figure", "table")}
+    for fid, fobj in fig_index.items():
+        if fid not in placed_figs and sections:
+            sections[-1]["items"].append(dict(fobj))
+            trailing_floats.append((fid, fobj.get("page", "?"), sections[-1]))
     for si, s in enumerate(sections):
         s["id"] = f"S{si}"
         n = 0
@@ -807,6 +815,10 @@ def extract(pdf: Path, out: Path, skip_pages: set[int], dpi: int):
         f"dropped lines: {dict(dropped)}  (small = footnotes/table cells/figure labels - check nothing important was lost)",
         f"reference lines skipped: {refs_lines}",
     ]
+    for fid, fpage, sec in trailing_floats:
+        report.append(
+            f"{fid}: floated into references region on page {fpage} -> attached to [{sec['id']}] {sec['title']!r} (check section placement)"
+        )
     for s in sections:
         for it in s["items"]:
             if it["kind"] == "para" and len(it["text"]) < 60:

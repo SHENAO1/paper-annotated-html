@@ -718,6 +718,55 @@ class ExtractTests(Base):
         self.assertEqual(extract_pdf.join_lines("con-", "nection"), "connection")
         self.assertEqual(extract_pdf.join_lines("20-", "kV"), "20-kV")
 
+    def test_extract_two_column_trailing_float_after_references(self):
+        import fitz
+        pdf = self.tmp / "trailing_float.pdf"
+        doc = fitz.open()
+        page = doc.new_page()  # width 595, mid ~297.5
+        page.insert_text((150, 55), "Synthetic Two Column Float Paper", fontsize=15)
+
+        # Left column (x: 48..275): body section followed by REFERENCES near column bottom
+        page.insert_text((48, 95), "I. SIMULATION", fontsize=12)
+        left_prose = (
+            "Synthetic simulation prose fills the left column so the layout detector "
+            "recognises a true two-column page with body font size ten points. "
+        ) * 5
+        page.insert_textbox(fitz.Rect(48, 110, 275, 420), left_prose, fontsize=10)
+        page.insert_text((48, 450), "REFERENCES", fontsize=12)
+        page.insert_textbox(
+            fitz.Rect(48, 468, 275, 560),
+            "[1] First synthetic reference entry that must be skipped by the extractor.",
+            fontsize=10,
+        )
+
+        # Right column (x: 315..545): top float graphic + Fig. 1 caption, then remaining references
+        shape = page.new_shape()
+        shape.draw_rect(fitz.Rect(325, 95, 535, 195))
+        shape.draw_line(fitz.Point(330, 180), fitz.Point(530, 110))
+        shape.finish(color=(0, 0, 0), width=1.2)
+        shape.commit()
+        page.insert_text((320, 212), "Fig. 1. Synthetic trailing control plot.", fontsize=9)
+        right_refs = (
+            "[2] Second synthetic reference entry continuing in the right column below the float. "
+        ) * 6
+        page.insert_textbox(fitz.Rect(315, 240, 545, 620), right_refs, fontsize=10)
+        doc.save(pdf)
+        doc.close()
+
+        run(SCRIPTS / "extract_pdf.py", pdf)
+        work = self.tmp / "trailing-float_work"
+        src = json.loads((work / "source.json").read_text(encoding="utf-8"))
+        report = (work / "extract_report.txt").read_text(encoding="utf-8")
+
+        self.assertTrue((work / "figures" / "F1.png").is_file())
+        fig_ids = [it.get("id") for s in src["sections"] for it in s["items"] if it.get("kind") == "figure"]
+        self.assertIn("F1", fig_ids)
+        sim_sec = next(s for s in src["sections"] if "SIMULATION" in s["title"])
+        self.assertIn("F1", [it.get("id") for it in sim_sec["items"]])
+        all_prose = " ".join(it.get("text", "") for s in src["sections"] for it in s["items"])
+        self.assertNotIn("Second synthetic reference entry", all_prose)
+        self.assertIn("F1: floated into references region", report)
+
 
 class PackagingTests(Base):
     def test_package(self):
@@ -1280,6 +1329,26 @@ class QualityCheckTests(Base):
         errors, warnings = [], []
         build_html.check_zh("环路利用额外带宽来降低抖动。", en_exploit, "S1/S1.P1", errors, warnings)
         self.assertTrue(any("hedging" in w for w in warnings), warnings)
+
+    def test_inline_math_variables_deducted_from_length_ratio(self):
+        en_math = (
+            "where x_i in R represents the system states, u in R is the control input, "
+            "and y = x_1 is the system output. The functions f_i and g_i are assumed to be known and smooth."
+        )
+        zh_full = (
+            r"其中 \( x_i \in \mathbb{R} \) 表示系统状态，\( u \in \mathbb{R} \) 为控制输入，"
+            r"\( y = x_1 \) 为系统输出。函数 \( f_i \) 与 \( g_i \) 假设为已知且光滑。"
+        )
+        errors, warnings = [], []
+        build_html.check_zh(zh_full, en_math, "S2/S2.P2", errors, warnings)
+        self.assertEqual(errors, [])
+        self.assertFalse(any("translation looks short" in w for w in warnings), warnings)
+
+        # Genuine omission in the same math-heavy sentence must still warn
+        zh_omitted = r"其中 \( x_i \in \mathbb{R} \) 表示状态。"
+        errors2, warnings2 = [], []
+        build_html.check_zh(zh_omitted, en_math, "S2/S2.P2", errors2, warnings2)
+        self.assertTrue(any("translation looks short" in w for w in warnings2), warnings2)
 
 
 class WidgetTests(Base):

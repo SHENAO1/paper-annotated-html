@@ -2,7 +2,7 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
-## [Unreleased]
+## [0.3.0] - 2026-12-17
 
 ### 新增
 
@@ -14,10 +14,12 @@
 
 ### 变更
 
-- **文档精简与规范统一（P2）**：精简 `SKILL.md` 的 `description`、页面视觉细节与重复命令表（正文行数由 219 行精简至 109 行，缩减 50.2%），将完整命令参数集中维护在 `references/data-format.md`；统一 `note.func` 长度限制为 ≤16 字（`references/annotation.md` 与脚本一致），统一无高亮段落比例上限为 35%（`references/dimensions.md` 与脚本一致），并将第 3 步通读流程切换为 `--outline`。
+- **文档精简与规范统一（P2 & 发版前验收补强）**：精简 `SKILL.md` 的 `description`、页面视觉细节与重复命令表（正文行数由 219 行精简至 109 行，缩减 50.2%），将完整命令参数集中维护在 `references/data-format.md`；统一 `note.func` 长度限制为 ≤16 字（`references/annotation.md` 与脚本一致），统一无高亮段落比例上限为 35%（`references/dimensions.md` 与脚本一致），并将第 3 步通读流程切换为 `--outline`；补充明示左栏 `para.text` 行内公式用 Unicode 数学字符表示、紧接公式前短引导句保留规则与 40% 字符覆盖率口径、`equation.latex` 在 `source.json` 与 `annot/S{n}.json` 的分工覆盖优先级以及跨栏浮动图校对核查项。
 - 仓库收尾（P0）：纳入 `_common.py`、`library_template.html`、`papers/pdf/.gitkeep` 与 `papers/html/.gitkeep` 的版本跟踪，删除旧版 `todo/`、`done/` 占位文件，并验证 0.2.0 发行包在干净目录中构建通过。
 
 ### 修复
+
+- **双栏文末浮动图抽取与行内公式长度比误报修正**：修复 `extract_pdf.py` 在双栏版式下遇到左栏提前进入 `References` 时，将同页右栏顶部浮动图表静默丢弃出 `source.json` 的缺陷（现自动挂入末尾正文节并在 `extract_report.txt` 提示核查章节归属）；修复 `build_html.py` 的 `check_zh` 在数学符号密集段落中将单字母变量计入英文词数分母导致误报 `translation looks short` 的问题（计算长度比前自动扣除与译文 `\( … \)` 内数学变量匹配的词元，同时保留真实漏译检出）。
 
 - **限定语气检查零散误报修正（P5-pre）**：`build_html.py` 在 `NON_HEDGE_MODAL_RE` 的流程性动词白名单中补充 `employed`、`structured`、`established`、`expanded`，将存在句 `there may be` 排除出限定语气误报，并在 `HEDGE_ZH` 补充“原则上”“本可”，同时保留 `may be caused by`、`seems satisfactory` 等真阳性检出。
 - **质量检查边界与图解放置规则修正（P4-fix）**：`build_html.py` 的数字正则 `EN_NUM_RE` 放行后接非数字句点以捕获句末数字（如 `in 2021.`、`p = 0.03.`），`GARBLE_NUM_PREFIX_RE` 收紧为要求字母/数学符号后紧跟连续两个运算符（如 `-=`、`=-`）以免漏检 `N=1200`、`p=0.03`、`K=2.5`、`B=8 MHz` 等正常赋值，`NON_HEDGE_MODAL_RE` 将被动语态排除由任意过去分词收窄为流程性动词白名单（保留 `may be caused by`、`may be biased`、`could be explained by` 等认知限定检出）；`evals/grade_metrics.py` 的 `_check_widgets` 改为校验 `refs` 非空时 `after` 须为 `refs` 中的一项且不早于 `refs` 首个条目，并同步更新 `references/widgets.md`、`references/data-format.md` 与 `evals/interactive-widgets-placement/` 评分说明。
@@ -48,6 +50,8 @@
 
 ### 修复
 
+- **双栏文末浮动图抽取与行内公式长度比误报修正**：修复 `extract_pdf.py` 在双栏版式下遇到左栏提前进入 `References` 时，将同页右栏顶部浮动图表静默丢弃出 `source.json` 的缺陷（现自动挂入末尾正文节并在 `extract_report.txt` 提示核查章节归属）；修复 `build_html.py` 的 `check_zh` 在数学符号密集段落中将单字母变量计入英文词数分母导致误报 `translation looks short` 的问题（计算长度比前自动扣除与译文 `\( … \)` 内数学变量匹配的词元，同时保留真实漏译检出）。
+
 - 修复纯中文 PDF 文件名或前 40+ 字符相同的长前缀文件名共用同一 `<slug>_work` 导致碰撞的问题，以及两篇不同论文英文标题相同时后构建 HTML 覆盖前一篇 HTML 的问题。
 - 用 `--out` 输出到文献库 `html/` 和工作目录同级目录以外时不再写 `built.json`，以免覆盖已完成论文的完成标记。
 - 缺字检查覆盖图注和公式原文，不只是正文段落。
@@ -66,5 +70,6 @@
 - `tools/package.py`：打包成可上传的 zip。
 - 冒烟测试与 GitHub Actions（Windows / macOS / Linux）。
 
+[0.3.0]: https://github.com/SHENAO1/paper-annotated-html/releases/tag/v0.3.0
 [0.2.0]: https://github.com/SHENAO1/paper-annotated-html/releases/tag/v0.2.0
 [0.1.0]: https://github.com/SHENAO1/paper-annotated-html/releases/tag/v0.1.0

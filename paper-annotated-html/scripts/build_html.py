@@ -537,7 +537,14 @@ def check_zh(zh: str, en: str, where: str, errors: list, warnings: list, allow: 
     if m:
         errors.append(f"{where}: zh still contains {m.group()}")
     if source_lang == "en":
-        words = len(EN_WORD.findall(en))
+        en_toks = EN_WORD.findall(en)
+        words = len(en_toks)
+        zh_math = " ".join(m.group(0) for m in NOTE_REF_MATH_RE.finditer(zh))
+        if zh_math:
+            zh_math_clean = re.sub(r"\\[A-Za-z]+", " ", zh_math)
+            zh_math_toks = EN_WORD.findall(zh_math_clean)
+            matched_math = sum((Counter(en_toks) & Counter(zh_math_toks)).values())
+            words = max(0, words - matched_math)
         han = len(CJK.findall(zh))
         if words >= 25:
             ratio = han / words

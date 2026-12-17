@@ -3,7 +3,7 @@ name: paper-annotated-html
 description: 把学术论文（PDF）做成离线双栏批注精读 HTML：左栏英文原文五色高亮加中文意译，右栏逐段批注（段落功能、逻辑角色、论证技巧或漏洞），底部论证结构总览，支持论证型、实证型、设计验证型、定理证明型四套维度。用户给出论文 PDF 或论文目录并提到精读、批注、双栏、论证结构、逐段分析、中英对照、论文翻译成网页、读书报告、课程阅读材料、"annotate this paper"、"bilingual close reading" 或"帮我读这篇论文并做成 HTML"时使用此技能。
 license: MIT
 metadata:
-  version: "0.2.0"
+  version: "0.3.0"
   repository: https://github.com/SHENAO1/paper-annotated-html
 ---
 
@@ -63,9 +63,9 @@ python $SKILL/scripts/extract_pdf.py "pdf/paper.pdf"
 
 对照 `pages/page-NN.png` 逐页修正 `source.json`：
 
-- **段落与层级**：合并被分页/插图截断的段落，拆分误合并段落；检查 `title` 与 `level`（一、二级进入章节导航）；将 Keywords 改为 `kind: "keywords"` 并入摘要节；段首行内小标题保留在 `text` 中并同步填入 `runin`。
-- **缺字与公式**：用 `extract_pdf.py fix-glyph` 按组替换 `⟨?字体:编码⟩`（用法见 `references/data-format.md`）；每个 `equation` 对照页面图填写 `latex`，并修正正文行内公式乱码。
-- **图表与元数据**：逐个检查 `figures/*.png`，截歪或裁断时用 `extract_pdf.py crop` 重截并更新 `bbox`；在 `meta` 中补全 `authors`、`venue`、`year`；将误丢弃的正文小字（脚注等）补回。
+- **段落与层级**：合并被分页/插图截断的段落（紧接独立公式前的短引导句保留为独立 `para`，不要跨公式合并），拆分误合并段落；检查 `title` 与 `level`（一、二级进入章节导航）；将 Keywords 改为 `kind: "keywords"` 并入摘要节；段首行内小标题保留在 `text` 中并同步填入 `runin`。
+- **缺字与公式**：用 `extract_pdf.py fix-glyph` 按组替换 `⟨?字体:编码⟩`（用法见 `references/data-format.md`）；每个独立 `equation` 对照页面图在 `source.json` 中填写标准 `latex`；正文 `para.text` 中的行内公式乱码统一修正为清晰的 Unicode 数学字符（不要在 `para.text` 中改写为 `\( … \)`，以免高亮标签切碎公式定界符）。
+- **图表与元数据**：核对 `figures/*.png` 文件数与 `source.json` 图表条目一致，并将跨页/跨栏浮动到其他章节或参考文献区的图表移回逻辑所属章节；逐个检查截图，截歪或裁断时用 `extract_pdf.py crop` 重截并更新 `bbox`；在 `meta` 中补全 `authors`、`venue`、`year`；将误丢弃的正文小字（脚注等）补回。
 
 校对完成后，在 `source.json` 顶层加 `"proofread": true`。此后 `source.json` 中的 `text` 即为最终原文，`source.md` 不再使用。
 
@@ -80,7 +80,7 @@ python $SKILL/scripts/extract_pdf.py "pdf/paper.pdf"
 
 1. 运行 `python $SKILL/scripts/build_html.py WORK --status`，按 `NEXT:` 给出的命令执行。
 2. 用 `NEXT:` 中的 `--dump` 命令读本批原文；必要时回看 `meta.json` 保持术语与论证链一致。
-3. 每节写入 `WORK/annot/S{n}.json`（格式见 `references/data-format.md`）。同一节分多批写入时，优先使用 `build_html.py WORK --merge-annot S{n} patch.json`（或 `-` 走标准输入）增量合并，避免覆盖前序批次。每段必须具备 `hl`（2–4 处逐字短语）、`zh`（遵循 `translation.md`）、`note`（`func`/`role`/`craft`/`gap`/`stage`，遵循 `annotation.md`）；图注表题均需翻译，公式补全 `latex`。
+3. 每节写入 `WORK/annot/S{n}.json`（格式见 `references/data-format.md`）。同一节分多批写入时，优先使用 `build_html.py WORK --merge-annot S{n} patch.json`（或 `-` 走标准输入）增量合并，避免覆盖前序批次。每段必须具备 `hl`（2–4 处逐字短语）、`zh`（遵循 `translation.md`）、`note`（`func`/`role`/`craft`/`gap`/`stage`，遵循 `annotation.md`）；图注表题均需翻译，公式补充含义说明 `zh`（若第 2 步未在 `source.json` 填 `latex`，也可在此处补齐或覆盖）。
 4. 按 `NEXT:` 运行 `--check --sections <本批>`，清零本批错误后再进入下一批。
 
 ### 5. 修订总览
