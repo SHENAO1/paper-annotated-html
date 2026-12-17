@@ -10,6 +10,7 @@
 
 ### 变更
 
+- **文档精简与规范统一（P2）**：精简 `SKILL.md` 的 `description`、页面视觉细节与重复命令表（正文行数由 219 行精简至 109 行，缩减 50.2%），将完整命令参数集中维护在 `references/data-format.md`；统一 `note.func` 长度限制为 ≤16 字（`references/annotation.md` 与脚本一致），统一无高亮段落比例上限为 35%（`references/dimensions.md` 与脚本一致），并将第 3 步通读流程切换为 `--outline`。
 - 仓库收尾（P0）：纳入 `_common.py`、`library_template.html`、`papers/pdf/.gitkeep` 与 `papers/html/.gitkeep` 的版本跟踪，删除旧版 `todo/`、`done/` 占位文件，并验证 0.2.0 发行包在干净目录中构建通过。
 
 ## [0.2.0] - 2026-12-17

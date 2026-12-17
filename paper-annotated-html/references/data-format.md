@@ -146,7 +146,8 @@ python scripts/build_html.py WORK_DIR --allow-partial --sections S0-S2 --out WOR
 python scripts/build_html.py WORK_DIR                               # 正式构建（.work/ 下默认 → <库目录>/html/<标题>.annotated.html）
 python scripts/build_html.py WORK_DIR --cdn                         # 公式从 CDN 加载，不内嵌 KaTeX
 python scripts/extract_pdf.py fix-glyph WORK_DIR --list             # 缺字标记按字体和编码分组
-python scripts/extract_pdf.py fix-glyph WORK_DIR RBLMI:02 Ω         # 替换整组
+python scripts/extract_pdf.py fix-glyph WORK_DIR RBLMI:02 Ω         # 替换整组（"" 表示删除）
+python scripts/extract_pdf.py crop "pdf/paper.pdf" --page 4 --bbox 300,80,560,290 --save WORK_DIR/figures/F2.png  # 重截图表（加 --px 按页面图像素坐标）
 python scripts/organize_papers.py LIBRARY                           # 按 pdf/ + html/ + .work/ 归拢并刷新 index.html
 python scripts/organize_papers.py LIBRARY --dry-run                 # 仅预览移动/清理计划，不改动文件
 python scripts/organize_papers.py LIBRARY --migrate                 # 将旧版 todo/ 与 done/*/ 迁移至三分区结构
@@ -189,6 +190,7 @@ python scripts/organize_papers.py LIBRARY --clean-pages             # 清理已�
 - 批注 `role`、`craft`、`gap` 中出现泛泛空话（如"逻辑清晰""论证有力""数据充分""结构完整"等）；
 - 后半批次批注（`role + craft + gap`）的平均字数低于前半批次的 70%；
 - 同一句 craft 重复出现；
+- `note.func` 超过 16 字（应写成简短标签，展开说明放到 `role` / `craft`）；
 - 公式没有写 LaTeX。
 
 每次校验或构建结束时，脚本还会输出一行 `stats:` 统计摘要（段落数、gap 比例、五色分布与译文长度比中位数）。
