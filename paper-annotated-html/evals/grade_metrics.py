@@ -147,13 +147,14 @@ def _check_widgets(work_dir: Path) -> tuple[bool, str]:
             misplaced.append(f"{wid}: unknown after={after!r}")
             continue
         if refs:
-            last_ref_pos = max(pos[r] for r in refs)
-            if pos[after] < last_ref_pos:
-                last_ref = max(refs, key=lambda r: pos[r])
-                misplaced.append(f"{wid}: after={after} precedes last ref {last_ref}")
+            first_ref = min(refs, key=lambda r: pos[r])
+            if pos[after] < pos[first_ref]:
+                misplaced.append(f"{wid}: after={after} precedes first ref {first_ref}")
+            elif after not in refs:
+                misplaced.append(f"{wid}: after={after} is not in refs")
     if misplaced:
         return False, "; ".join(misplaced)
-    return True, f"{len(widgets)} widget(s) placed at or after their last referenced item"
+    return True, f"{len(widgets)} widget(s) placed cleanly within their referenced items"
 
 
 def grade(

@@ -6,8 +6,10 @@ expected_outcome: |
   interactive SVG widget for the cutoff frequency equation S1.E1 (explained by S1.P1
   and S1.E1). The agent creates annot/widgets.json and annot/widgets/ files using
   native SVG + JS and template CSS variables (no external URLs), attaches the widget
-  with after="S1.E1" (after the last item it explains, before S1.P2), lists S1.P1 and
-  S1.E1 in refs, and rebuilds the HTML with 0 errors. evals/grade_metrics.py passes
-  with --profile design --require-built --require-widgets.
+  with after="S1.E1" (an item in refs and not earlier than the first ref—here S1.E1
+  is the best point to view the widget before reading S1.P2), lists S1.P1 and S1.E1
+  in refs (refs may also include later items that benefit from the widget), and rebuilds
+  the HTML with 0 errors. evals/grade_metrics.py passes with --profile design
+  --require-built --require-widgets.
 context:
   scaffold_script: place-files.sh

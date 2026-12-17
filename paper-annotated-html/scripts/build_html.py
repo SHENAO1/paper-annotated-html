@@ -287,26 +287,27 @@ BRACKET_CITE_RE = re.compile(r"\[[1-9]\d*(?:\s*(?:,|[-–—])\s*(?:§\s*)?[1-9]
 ZH_BRACKET_RANGE_RE = re.compile(r"\[([1-9]\d*)\]\s*-\s*\[([1-9]\d*)\]|\[([1-9]\d*)\s*-\s*([1-9]\d*)\]")
 LEADING_ZERO_INT_RE = re.compile(r"^0\d+$")
 MATH_SYM_RE = re.compile(r"[∂∑∏∫√∇∞∀∃∈∉⊂⊆∪∩≈≠≤≥≪≫∼∝±×÷·¯ˆ˙˜α-ωΑ-Ωϑφψ]")
-GARBLE_NUM_PREFIX_RE = re.compile(r"[A-Za-zα-ωΑ-Ω∂∑∏∫√][-=+]{1,2}$")
+GARBLE_NUM_PREFIX_RE = re.compile(r"[A-Za-zα-ωΑ-Ω∂∑∏∫√][-=+]{2}$")
 EN_NUM_RE = re.compile(
     r"(?<![A-Za-z0-9_.])"
     r"(?:\d+(?:\.\d+)?(?:[eE][+-]?\d+|\s*[×xX]\s*10\^?\{?[+-]?\d+\}?)|(?:\d+(?:\.\d+)?|\.\d+))%?"
-    r"(?![A-Za-z0-9_.])"
+    r"(?![A-Za-z0-9_]|\.\d)"
 )
 CN_DIGITS = {"零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "兩": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
 CN_NUM_RE = re.compile(r"[零〇一二两兩三四五六七八九十百千]+(?:点[零〇一二三四五六七八九]+)?")
 CN_PERCENT_RE = re.compile(r"百分之([零〇一二两兩三四五六七八九十百千点]+)")
 ZH_SCI_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(?:\\times|×|x)\s*10\^\{?([+-]?\d+)\}?")
 
-_IRREG_PP = (
-    "written|shown|seen|found|chosen|taken|given|made|set|built|done|drawn|known|kept|put|read|run|"
-    "sent|split|thought|understood|broken|driven|grown|held|led|left|lost|meant|met|paid|proven|"
-    "risen|said|sold|spent|told|won|worn|rewritten|overcome|undergone|withdrawn"
+_PROCEDURAL_PP = (
+    "generated|computed|calculated|obtained|used|applied|adopted|implemented|realised|realized|"
+    "performed|approximated|extended|expressed|written|rewritten|defined|chosen|selected|"
+    "described|derived|combined|replaced|constructed|designed|evaluated|formulated|"
+    "modeled|modelled|represented|simplified|solved|specified|substituted|transformed"
 )
 NON_HEDGE_MODAL_RE = re.compile(
     rf"\bwe\s+may\b|\bas\s+may\s+be\b|"
     rf"\b(?:may|could)(?:\s*,\s*[^,]{{1,24}},\s*|\s+(?:(?:also|then|not|only|easily|directly|further|simply|conveniently|readily|even|still|now)\s+)*)"
-    rf"be\s+(?:[a-z]+ly\s+)?(?:[a-z]+ed|{_IRREG_PP})\b",
+    rf"be\s+(?:[a-z]+ly\s+)?(?:{_PROCEDURAL_PP})\b",
     re.I,
 )
 HEDGE_EN_CS = re.compile(r"\bmay\b")
@@ -389,7 +390,7 @@ def _canonical_num(tok: str) -> str:
 
 
 def find_en_hedges(en: str) -> list[str]:
-    """Return English epistemic hedging words, excluding procedural 'we may' and 'may/could be <past participle>'."""
+    """Return English epistemic hedging words, excluding procedural 'we may', 'as may be', and 'may/could be <procedural verb>'."""
     cleaned = NON_HEDGE_MODAL_RE.sub(" ", en)
     return HEDGE_EN_CS.findall(cleaned) + HEDGE_EN_CI.findall(cleaned)
 
