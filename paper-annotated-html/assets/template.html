@@ -56,6 +56,11 @@ a { color: inherit; }
 .topbar h1 { font-family: var(--serif-en); font-weight: 600; font-size: clamp(21px, 2.3vw, 29px); line-height: 1.25; margin: 0; }
 .topbar .title-zh { font-family: var(--serif-zh); font-size: 16px; color: #c9d3e6; margin-top: 6px; }
 .topbar .byline { font-size: 13px; color: #9fb0d0; margin-top: 8px; }
+.topbar .notes-banner {
+  margin-top: 10px; padding: 6px 12px; font-size: 13px; color: #ffe699;
+  background: rgba(255, 213, 74, .12); border: 1px solid rgba(255, 213, 74, .35);
+  border-radius: 4px; display: inline-block;
+}
 .legend { display: flex; flex-wrap: wrap; gap: 6px; flex: 0 1 auto; }
 .legend button, .viewtoggles button, .viewtoggles .stage-select {
   font: 500 12.5px/1 var(--sans); color: #e8ecf4; background: transparent; border: 1px solid #44587f;
@@ -220,6 +225,11 @@ details.orig img { margin-top: 8px; }
 body.no-notes .row, body.no-notes .colheads { grid-template-columns: minmax(0, 1fr); }
 body.no-notes .note, body.no-notes .colheads .c2 { display: none; }
 body.no-notes .row .src { max-width: 860px; }
+body.notes-only .colheads, body.notes-only .row { grid-template-columns: 110px minmax(0, 1fr); gap: 20px; }
+body.notes-only .row { padding: 12px 0; }
+body.notes-only .pid { position: static; width: auto; text-align: left; align-items: flex-start; opacity: .9; font-size: 12px; }
+body.notes-only .note { position: static; }
+body.notes-only .notes-stub { margin: 4px 0 0; font-size: 12.5px; color: var(--ink-2); }
 
 /* ---------- inline interactive widgets ---------- */
 .widget-row {
@@ -408,7 +418,7 @@ body.dark footer { color: #8b93a3; }
   main { padding: 10px 16px 48px; }
   footer { padding: 20px 16px 40px; }
   .colheads { display: none; }
-  .row { grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 16px 0; }
+  .row, body.notes-only .row { grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 16px 0; }
   .widget-body.layout-side { grid-template-columns: minmax(0, 1fr); gap: 14px; }
   .widget-body.layout-side > .widget-notes,
   .widget-body.layout-side > .lab-notes { grid-column: 1; grid-row: auto; }
@@ -457,12 +467,13 @@ body.dark footer { color: #8b93a3; }
       <h1>%%TITLE_EN%%</h1>
       %%TITLE_ZH%%
       <div class="byline">%%BYLINE%%</div>
+      %%NOTES_BANNER%%
     </div>
     <div class="controls">
-      <div class="legend" role="group" aria-label="高亮维度（点击开关）">%%LEGEND%%</div>
+      %%LEGEND_BLOCK%%
       <div class="viewtoggles" role="group" aria-label="显示与筛选">
         %%ZH_TOGGLE%%
-        <button type="button" data-view="notes" aria-pressed="true">批注栏</button>
+        %%NOTES_TOGGLE%%
         <button type="button" id="filter-gap" aria-pressed="false" title="只显示包含潜在漏洞批注的段落">只看潜在漏洞</button>
         <select id="filter-stage" class="stage-select" aria-label="按逻辑骨架阶段筛选">
           <option value="all">全部阶段</option>

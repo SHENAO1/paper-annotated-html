@@ -154,6 +154,7 @@ python scripts/build_html.py WORK_DIR --check                       # 只校验�
 python scripts/build_html.py WORK_DIR --check --sections S8.P1-S8.P12   # 只校验这一批
 python scripts/build_html.py WORK_DIR --allow-partial --sections S0-S2 --out WORK_DIR/preview.html
 python scripts/build_html.py WORK_DIR                               # 正式构建（.work/ 下默认 → <库目录>/html/<标题>.annotated.html）
+python scripts/build_html.py WORK_DIR --notes-only [--out PATH]     # 只含批注、交互图解与论证总览的版本（默认同目录 .notes.html，不含原文/译文/图表截图/公式 LaTeX，不写 built.json）
 python scripts/build_html.py WORK_DIR --cdn                         # 公式从 CDN 加载，不内嵌 KaTeX
 python scripts/extract_pdf.py fix-glyph WORK_DIR --list             # 缺字标记按字体和编码分组
 python scripts/extract_pdf.py fix-glyph WORK_DIR RBLMI:02 Ω         # 替换整组（"" 表示删除）

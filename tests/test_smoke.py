@@ -1945,5 +1945,173 @@ class NonEnglishSupportTests(Base):
         self.assertEqual(build_html.glossary_tip("state of charge (SOC)", tips), "荷电状态\n定义")
 
 
+class NotesOnlyTests(Base):
+    # Minimal valid 1x1 PNG bytes for synthetic figure/table testing
+    TINY_PNG = (
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+        b"\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\xcf\xc0"
+        b"\x00\x00\x03\x01\x01\x00\x18\xdd\x8d\xb0\x00\x00\x00\x00IEND\xaeB`\x82"
+    )
+
+    def _work_with_media_and_widget(self, lib: Path) -> Path:
+        work = lib / ".work" / "sample_work"
+        (work / "figures").mkdir(exist_ok=True)
+        (work / "figures" / "F3.png").write_bytes(self.TINY_PNG)
+        (work / "figures" / "TI.png").write_bytes(self.TINY_PNG)
+
+        src_p = work / "source.json"
+        src = json.loads(src_p.read_text(encoding="utf-8"))
+        src["meta"]["doi"] = "10.1000/synthetic-doi"
+        src["sections"][1]["items"].extend(
+            [
+                {
+                    "id": "F3",
+                    "kind": "figure",
+                    "page": 2,
+                    "image": "figures/F3.png",
+                    "caption": "Fig. 3. Measured efficiency versus output current across the full load range.",
+                },
+                {
+                    "id": "TI",
+                    "kind": "table",
+                    "page": 2,
+                    "image": "figures/TI.png",
+                    "caption": "TABLE I CONVERTER OPERATING PARAMETERS FOR BENCH PROTOTYPE",
+                },
+            ]
+        )
+        src_p.write_text(json.dumps(src, ensure_ascii=False, indent=2), encoding="utf-8")
+
+        s1_p = work / "annot" / "S1.json"
+        s1 = json.loads(s1_p.read_text(encoding="utf-8"))
+        s1["items"]["F3"] = {
+            "zh": "图 3　满载范围内测得的效率随输出电流变化曲线。",
+            "note": {
+                "func": "展示实测效率曲线",
+                "role": "为摘要中的 94% 效率声明提供直观测量证据。",
+                "craft": "将固定死区与自适应死区绘在同一坐标轴便于对比。",
+                "stage": "evidence",
+            },
+        }
+        s1["items"]["TI"] = {
+            "zh": "表 I　实验样机的变换器工作参数。",
+            "table": {"header": ["参数", "额定数值"], "rows": [["母线电压", "400 V"]]},
+        }
+        s1_p.write_text(json.dumps(s1, ensure_ascii=False, indent=2), encoding="utf-8")
+
+        # Add overview.thesis.en quoting original text to verify notes-only strips it too
+        meta_p = work / "annot" / "meta.json"
+        meta = json.loads(meta_p.read_text(encoding="utf-8"))
+        meta["overview"]["thesis"]["en"] = src["sections"][0]["items"][0]["text"]
+        meta_p.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+
+        # Add a minimal widget
+        wdir = work / "annot" / "widgets"
+        wdir.mkdir(exist_ok=True)
+        (wdir / "lab-1.html").write_text(
+            '<div class="widget-main"><svg id="lab-1-svg" viewBox="0 0 80 30"></svg></div>'
+            '<div class="widget-notes"><p>交互演示死区损耗关系。</p></div>',
+            encoding="utf-8",
+        )
+        (wdir / "lab-1.js").write_text("window.PAH_NOTES_WIDGET = 1;\n", encoding="utf-8")
+        (work / "annot" / "widgets.json").write_text(
+            json.dumps(
+                [
+                    {
+                        "id": "lab-1",
+                        "after": "S1.E1",
+                        "title": "死区损耗演示",
+                        "refs": ["S1.P1", "S1.E1"],
+                        "html": "widgets/lab-1.html",
+                        "js": "widgets/lab-1.js",
+                    }
+                ],
+                ensure_ascii=False,
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        return work
+
+    def test_notes_only_strips_copyrighted_content_preserves_notes_and_ignores_built_and_organizer(self):
+        lib = self.library_with_sample()
+        work = self._work_with_media_and_widget(lib)
+        src = json.loads((work / "source.json").read_text(encoding="utf-8"))
+
+        # 1. Default --notes-only build writes .notes.html into html/ and does NOT create built.json
+        r = run(SCRIPTS / "build_html.py", work, "--notes-only")
+        self.assertIn("0 error(s)", r.stdout)
+        self.assertFalse((work / "built.json").exists())
+        notes_files = list((lib / "html").glob("*.notes.html"))
+        self.assertEqual(len(notes_files), 1)
+        notes_html = notes_files[0]
+        page = notes_html.read_text(encoding="utf-8")
+
+        # 2. Every sentence's first 40 chars from fixture source must NOT appear in output
+        import re
+        for sec in src["sections"]:
+            for it in sec["items"]:
+                raw_txt = it.get("text") or it.get("caption") or ""
+                for sent in re.split(r"(?<=[.!?])\s+", raw_txt.strip()):
+                    prefix = sent.strip()[:40]
+                    if len(prefix) >= 15:
+                        self.assertNotIn(prefix, page, f"source prefix leaked into notes-only: {prefix!r}")
+
+        # 3. No figure/table base64 images, no table data, no equation LaTeX, no highlights/zh
+        self.assertNotIn("data:image/", page)
+        self.assertNotIn("400 V", page)
+        self.assertNotIn('data-latex="', page)
+        self.assertNotIn("P_{loss}", page)
+        self.assertNotIn('<mark class="hl', page)
+        self.assertNotIn('<p class="zh">', page)
+
+        # Figure & table retain ONLY number labels, without caption prose
+        self.assertIn('<p class="notes-stub">图 3</p>', page)
+        self.assertIn('<p class="notes-stub">表 I</p>', page)
+        self.assertIn('<p class="notes-stub">公式 (1)</p>', page)
+        self.assertNotIn("Measured efficiency versus output", page)
+        self.assertNotIn("CONVERTER OPERATING PARAMETERS", page)
+
+        # 4. Header banner, DOI, footer, section titles, IDs/pages, notes, widgets, overview, glossary are ALL present
+        self.assertIn("本页只含批注与论证总览，原文请通过 DOI 查阅", page)
+        self.assertIn("10.1000/synthetic-doi", page)
+        self.assertIn("本页为个人批注，原论文版权归原作者与出版方所有", page)
+        self.assertIn("I. INTRODUCTION", page)
+        self.assertIn('id="S1.P1"', page)
+        self.assertIn('<span class="pno">p.1</span>', page)
+        self.assertIn("展示实测效率曲线", page)
+        self.assertIn("逐周期自适应死区能提高小型降压变换器的效率。", page)
+        self.assertIn("死区损耗演示", page)
+        self.assertIn("window.PAH_NOTES_WIDGET = 1;", page)
+        self.assertIn("上下管同时关断的间隔。", page)
+
+        # 5. organize_papers.py leaves .notes.html in place (both in html/ and loose at lib root) & does not count it done
+        loose_notes = lib / "loose-share.notes.html"
+        loose_notes.write_text("<html>notes</html>", encoding="utf-8")
+        org_out = run(SCRIPTS / "organize_papers.py", lib).stdout
+        self.assertTrue(notes_html.is_file())
+        self.assertTrue(loose_notes.is_file())
+        self.assertFalse((lib / "html" / "loose-share.notes.html").exists())
+        self.assertIn("完成 0 篇，未完成 1 篇", org_out)
+        self.assertNotIn(notes_html.name, (lib / "index.html").read_text(encoding="utf-8"))
+
+        # 6. Pre-existing built.json is NOT modified by --notes-only
+        marker_path = work / "built.json"
+        sentinel = json.dumps({"html": "existing.annotated.html", "built_at": "2026-01-01T00:00:00"}, indent=2)
+        marker_path.write_text(sentinel, encoding="utf-8")
+        run(SCRIPTS / "build_html.py", work, "--notes-only")
+        self.assertEqual(marker_path.read_text(encoding="utf-8"), sentinel)
+
+        # 7. Validation errors block writing output in --notes-only mode too
+        s2_p = work / "annot" / "S2.json"
+        s2 = json.loads(s2_p.read_text(encoding="utf-8"))
+        s2["items"]["S2.P1"]["note"]["stage"] = "invalid_stage"
+        s2_p.write_text(json.dumps(s2, ensure_ascii=False, indent=2), encoding="utf-8")
+        err_out = self.tmp / "should_not_exist.notes.html"
+        r_err = run(SCRIPTS / "build_html.py", work, "--notes-only", "--out", err_out, ok=False)
+        self.assertNotEqual(r_err.returncode, 0)
+        self.assertFalse(err_out.exists())
+
+
 if __name__ == "__main__":
     unittest.main()

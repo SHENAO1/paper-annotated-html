@@ -5,6 +5,7 @@
 *_work/
 .work/
 *.annotated.html
+*.notes.html
 /*.html
 output/
 *-workspace/

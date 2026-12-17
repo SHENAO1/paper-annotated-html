@@ -2,6 +2,7 @@
 """Build the annotated two-column HTML from a work directory.
 
     python build_html.py WORK_DIR [--out paper.html] [--allow-partial] [--sections S0,S1,S3-S5] [--check]
+    python build_html.py WORK_DIR --notes-only [--out paper.notes.html]
     python build_html.py WORK_DIR --status          progress per batch + the next action
     python build_html.py WORK_DIR --outline         full-paper outline (headings, first sentences, captions, equations)
     python build_html.py WORK_DIR --dump S4-S6      proofread text of these sections, with item ids
@@ -788,8 +789,23 @@ def format_stats(stats: dict, colors: list[str]) -> str:
             f"colors={col_str} zh_ratio_median={med_str} lang={lang}")
 
 
+def _media_number_label(it: dict) -> str:
+    """Return a copyright-safe figure/table number label such as '图 3' or '表 I' without caption prose."""
+    kind = it.get("kind", "")
+    prefix = "表" if kind == "table" else "图"
+    iid = str(it.get("id") or "").strip()
+    m_id = re.match(r"^[FfTt]\s*([0-9]+|[IVXL]+)$", iid)
+    if m_id:
+        return f"{prefix} {m_id.group(1)}"
+    cap = str(it.get("caption") or "").strip()
+    m_cap = re.match(r"^(?:Fig\.|Figure|Fig|TABLE|Table|Scheme|Chart|图|表)\s*([0-9]+|[IVXL]+)", cap, re.I)
+    if m_cap:
+        return f"{prefix} {m_cap.group(1)}"
+    return prefix
+
+
 def build(work: Path, out: Path | None, allow_partial: bool, sections_spec: str | None, check_only: bool,
-          cdn: bool = False, stats_out: dict | None = None):
+          cdn: bool = False, stats_out: dict | None = None, notes_only: bool = False):
     errors, warnings = [], []
     profiles = json.loads((ASSETS / "profiles.json").read_text(encoding="utf-8"))
     colors, stages = profiles["colors"], profiles["stages"]
@@ -915,7 +931,9 @@ def build(work: Path, out: Path | None, allow_partial: bool, sections_spec: str 
                 if runin and not text.startswith(runin):
                     errors.append(f"{where}: runin {runin!r} must be the exact start of text")
                     runin = ""
-                left = f'<p class="{en_cls}">{render_en(text, spans, tips, len(runin))}</p>'
+                left = f'<p class="{en_cls}">{render_en(text, spans, tips, len(runin))}</p>' if not notes_only else (
+                    '<p class="notes-stub">关键词</p>' if kind == "keywords" else ""
+                )
                 if a:
                     check_zh(a.get("zh", ""), text, where, errors, warnings, allow, source_lang=source_lang)
                     if kind == "para":
@@ -932,7 +950,8 @@ def build(work: Path, out: Path | None, allow_partial: bool, sections_spec: str 
                                         gchk["misses"].append(iid)
                 if a.get("zh"):
                     has_zh_content = True
-                    left += f'\n<hr class="split"><p class="zh">{esc(a["zh"])}</p>'
+                    if not notes_only:
+                        left += f'\n<hr class="split"><p class="zh">{esc(a["zh"])}</p>'
                 if kind == "para" and a and not allow_partial or (kind == "para" and note is not None):
                     check_note(note, where, stages, errors, warnings, valid_ids=item_ids)
                 if kind == "para" and isinstance(note, dict):
@@ -953,12 +972,13 @@ def build(work: Path, out: Path | None, allow_partial: bool, sections_spec: str 
                 img_html = ""
                 img = it.get("image")
                 if img and (work / img).exists():
-                    uri = embed_image(work / img, warnings)
-                    img_html = f'<img src="{uri}" alt="{esc(cap[:120])}" loading="lazy">'
+                    if not notes_only:
+                        uri = embed_image(work / img, warnings)
+                        img_html = f'<img src="{uri}" alt="{esc(cap[:120])}" loading="lazy">'
                 elif kind == "figure" or not a.get("table"):
                     errors.append(f"{where}: image file missing ({img})")
                 tbl = a.get("table")
-                if tbl:
+                if tbl and not notes_only:
                     thead = "".join(f"<th>{esc(c)}</th>" for c in tbl.get("header", []))
                     tbody = "".join("<tr>" + "".join(f"<td>{esc(c)}</td>" for c in r) + "</tr>" for r in tbl.get("rows", []))
                     media = (f'<div class="tablewrap"><table class="data"><thead><tr>{thead}</tr></thead>'
@@ -972,10 +992,13 @@ def build(work: Path, out: Path | None, allow_partial: bool, sections_spec: str 
                     errors.append(f"{where}: caption translation (zh) missing")
                 if zh:
                     has_zh_content = True
-                caption = (f'<figcaption><p class="cap-en">{cap_html}</p>'
-                           + (f'<hr class="split"><p class="zh">{esc(zh)}</p>' if zh else "") + "</figcaption>")
-                # tables are captioned above (IEEE/APA convention), figures below
-                left = f'<figure>{caption}{media}</figure>' if kind == "table" else f'<figure>{media}{caption}</figure>'
+                if notes_only:
+                    left = f'<p class="notes-stub">{esc(_media_number_label(it))}</p>'
+                else:
+                    caption = (f'<figcaption><p class="cap-en">{cap_html}</p>'
+                               + (f'<hr class="split"><p class="zh">{esc(zh)}</p>' if zh else "") + "</figcaption>")
+                    # tables are captioned above (IEEE/APA convention), figures below
+                    left = f'<figure>{caption}{media}</figure>' if kind == "table" else f'<figure>{media}{caption}</figure>'
                 card_color = "blue" if prof_key != "argument" else ""
                 if note is not None:
                     check_note(note, where, stages, errors, warnings, valid_ids=item_ids)
@@ -984,13 +1007,18 @@ def build(work: Path, out: Path | None, allow_partial: bool, sections_spec: str 
                 num = it.get("number", "")
                 if not latex:
                     warnings.append(f"{where}: equation has no LaTeX - showing raw text")
-                    left = f'<div class="eq"><span class="raw">{esc(it.get("raw", ""))}</span></div>'
+                if notes_only:
+                    eq_lbl = f"公式 ({num})" if str(num).strip() else "公式"
+                    left = f'<p class="notes-stub">{esc(eq_lbl)}</p>'
                 else:
-                    tex = latex + (f" \\tag{{{num}}}" if num and "\\tag" not in latex else "")
-                    left = f'<div class="eq" data-latex="{esc(tex)}"><span class="raw">{esc(tex)}</span></div>'
-                if a.get("zh"):
-                    has_zh_content = True
-                    left += f'<p class="zh">{esc(a["zh"])}</p>'
+                    if not latex:
+                        left = f'<div class="eq"><span class="raw">{esc(it.get("raw", ""))}</span></div>'
+                    else:
+                        tex = latex + (f" \\tag{{{num}}}" if num and "\\tag" not in latex else "")
+                        left = f'<div class="eq" data-latex="{esc(tex)}"><span class="raw">{esc(tex)}</span></div>'
+                    if a.get("zh"):
+                        has_zh_content = True
+                        left += f'<p class="zh">{esc(a["zh"])}</p>'
                 card_color = "purple"
             else:
                 continue
@@ -1121,7 +1149,7 @@ def build(work: Path, out: Path | None, allow_partial: bool, sections_spec: str 
                  '<h3>全文逻辑骨架</h3>', f'<div class="flow">{"".join(steps)}</div>',
                  '<h3>作者核心主张（一句话）</h3>',
                  f'<div class="thesis">{esc(th.get("zh", ""))}'
-                 + (f'<div class="en">{esc(th["en"])}</div>' if th.get("en") else "") + "</div>"]
+                 + (f'<div class="en">{esc(th["en"])}</div>' if th.get("en") and not notes_only else "") + "</div>"]
         sv = []
         for key, cls, label in (("strongest", "strong", "▲ 论证最强处"), ("weakest", "weak", "▼ 论证最弱处")):
             node = ov.get(key) or {}
@@ -1163,7 +1191,14 @@ def build(work: Path, out: Path | None, allow_partial: bool, sections_spec: str 
     title_en = smeta.get("title", "") or "Untitled"
     used_default_out = out is None
     if out is None:
-        out = resolve_default_html(work, title_en)
+        default_out = resolve_default_html(work, title_en)
+        if notes_only:
+            if default_out.name.endswith(".annotated.html"):
+                out = default_out.with_name(default_out.name[:-len(".annotated.html")] + ".notes.html")
+            else:
+                out = default_out.with_suffix(".notes.html")
+        else:
+            out = default_out
     work_parent = work.resolve().parent
     out_parent = out.resolve().parent
     show_back_link = (
@@ -1185,14 +1220,22 @@ def build(work: Path, out: Path | None, allow_partial: bool, sections_spec: str 
                                           meta.get("year") or smeta.get("year")) if x)
     if smeta.get("doi"):
         byline += (" · " if byline else "") + f'DOI <a href="https://doi.org/{esc(smeta["doi"])}">{esc(smeta["doi"])}</a>'
-    legend = "".join(
-        f'<button type="button" data-cat="{c}" aria-pressed="true" title="点击隐藏/显示这一类高亮">'
-        f'<span class="sw" style="background:var(--{c}-bg);box-shadow:inset 0 -3px 0 var(--{c})"></span>'
-        f'{esc(prof["labels"][c])}</button>' for c in colors)
+    if notes_only:
+        legend_block = ""
+        notes_banner = '<div class="notes-banner">本页只含批注与论证总览，原文请通过 DOI 查阅</div>'
+        footer = ("本页为个人批注，原论文版权归原作者与出版方所有。"
+                  + (" · 仅预览部分章节" if partial_view else ""))
+    else:
+        legend = "".join(
+            f'<button type="button" data-cat="{c}" aria-pressed="true" title="点击隐藏/显示这一类高亮">'
+            f'<span class="sw" style="background:var(--{c}-bg);box-shadow:inset 0 -3px 0 var(--{c})"></span>'
+            f'{esc(prof["labels"][c])}</button>' for c in colors)
+        legend_block = f'<div class="legend" role="group" aria-label="高亮维度（点击开关）">{legend}</div>'
+        notes_banner = ""
+        footer = ("原文版权归原作者与出版方所有。本页为个人学习用的批注与译文，请勿公开传播。"
+                  + (" · 仅预览部分章节" if partial_view else ""))
     stage_options = "".join(
         f'<option value="{esc(st)}">{esc(prof["stages"][st])}</option>' for st in stages)
-    footer = ("原文版权归原作者与出版方所有。本页为个人学习用的批注与译文，请勿公开传播。"
-              + (" · 仅预览部分章节" if partial_view else ""))
     widget_nav = ""
     if included_widgets:
         menu_items = "".join(
@@ -1226,8 +1269,14 @@ def build(work: Path, out: Path | None, allow_partial: bool, sections_spec: str 
 
     lang_cls = "lang-" + (re.sub(r"[^a-z0-9_-]", "", source_lang) or "en")
     body_classes = [lang_cls]
-    if source_lang == "zh":
+    if notes_only:
+        body_classes.append("notes-only")
+        zh_toggle = ""
+        notes_toggle = ""
+        col1_head = "条目"
+    elif source_lang == "zh":
         body_classes.append("no-zh")
+        notes_toggle = '<button type="button" data-view="notes" aria-pressed="true">批注栏</button>'
         if has_zh_content:
             zh_toggle = '<button type="button" data-view="zh" data-pref-key="zh_rewrite" aria-pressed="false">白话改写</button>'
             col1_head = "原文 · 改写"
@@ -1236,20 +1285,24 @@ def build(work: Path, out: Path | None, allow_partial: bool, sections_spec: str 
             col1_head = "原文"
     else:
         zh_toggle = '<button type="button" data-view="zh" aria-pressed="true">中文译文</button>'
+        notes_toggle = '<button type="button" data-view="notes" aria-pressed="true">批注栏</button>'
         col1_head = "原文 · 译文"
 
     body_html = "\n".join(body_parts)
     has_math = any(x in body_html + overview_html for x in ('data-latex="', "\\(", "\\["))
     katex_css, katex_js = katex_assets(has_math, cdn, warnings)
     tpl = (ASSETS / "template.html").read_text(encoding="utf-8")
-    page = (tpl.replace("%%DOC_TITLE%%", esc((meta.get("title_zh") or title_en)[:80]) + " · 批注精读")
+    doc_suffix = " · 批注笔记" if notes_only else " · 批注精读"
+    page = (tpl.replace("%%DOC_TITLE%%", esc((meta.get("title_zh") or title_en)[:80]) + doc_suffix)
             .replace("%%BODY_CLASS%%", " ".join(body_classes))
             .replace("%%KICKER%%", " ".join(kicker))
             .replace("%%TITLE_EN%%", esc(title_en))
             .replace("%%TITLE_ZH%%", f'<div class="title-zh">{esc(meta["title_zh"])}</div>' if meta.get("title_zh") else "")
             .replace("%%BYLINE%%", byline)
-            .replace("%%LEGEND%%", legend)
+            .replace("%%NOTES_BANNER%%", notes_banner)
+            .replace("%%LEGEND_BLOCK%%", legend_block)
             .replace("%%ZH_TOGGLE%%", zh_toggle)
+            .replace("%%NOTES_TOGGLE%%", notes_toggle)
             .replace("%%COL1_HEAD%%", col1_head)
             .replace("%%STAGE_OPTIONS%%", stage_options)
             .replace("%%SECNAV%%", "".join(nav))
@@ -1265,24 +1318,25 @@ def build(work: Path, out: Path | None, allow_partial: bool, sections_spec: str 
     if not errors or allow_partial:
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(page, encoding="utf-8")
-    marker = work / "built.json"
-    valid_parents = {work_parent}
-    if work_parent.name == ".work":
-        valid_parents.add((work_parent.parent / "html").resolve())
-    else:
-        valid_parents.add((work_parent / "html").resolve())
-    in_result_dir = used_default_out or (out_parent in valid_parents)
-    if not errors and not allow_partial and not sections_spec and in_result_dir:
-        # a full, error-free build in the library output location counts as finished
-        marker.write_text(json.dumps({"html": out.name, "built_at": datetime.now().isoformat(timespec="seconds")},
-                                     ensure_ascii=False, indent=2), encoding="utf-8")
-    elif allow_partial and in_result_dir and marker.exists():
-        try:
-            recorded_html = json.loads(marker.read_text(encoding="utf-8")).get("html")
-        except (OSError, ValueError):
-            recorded_html = None
-        if recorded_html == out.name:
-            marker.unlink()   # the preview just overwrote the finished build
+    if not notes_only:
+        marker = work / "built.json"
+        valid_parents = {work_parent}
+        if work_parent.name == ".work":
+            valid_parents.add((work_parent.parent / "html").resolve())
+        else:
+            valid_parents.add((work_parent / "html").resolve())
+        in_result_dir = used_default_out or (out_parent in valid_parents)
+        if not errors and not allow_partial and not sections_spec and in_result_dir:
+            # a full, error-free build in the library output location counts as finished
+            marker.write_text(json.dumps({"html": out.name, "built_at": datetime.now().isoformat(timespec="seconds")},
+                                         ensure_ascii=False, indent=2), encoding="utf-8")
+        elif allow_partial and in_result_dir and marker.exists():
+            try:
+                recorded_html = json.loads(marker.read_text(encoding="utf-8")).get("html")
+            except (OSError, ValueError):
+                recorded_html = None
+            if recorded_html == out.name:
+                marker.unlink()   # the preview just overwrote the finished build
     return errors, warnings, out
 
 
@@ -1681,10 +1735,13 @@ def main():
     ap.add_argument("--sections")
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--cdn", action="store_true")
+    ap.add_argument("--notes-only", action="store_true",
+                    help="build a copyright-safe .notes.html with notes, widgets and overview only (no source/translation/images)")
     a = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
     stats: dict = {}
-    errors, warnings, out = build(a.work, a.out, a.allow_partial, a.sections, a.check, a.cdn, stats_out=stats)
+    errors, warnings, out = build(a.work, a.out, a.allow_partial, a.sections, a.check, a.cdn,
+                                  stats_out=stats, notes_only=a.notes_only)
     for w in warnings:
         print("WARN ", w)
     for e in errors:
