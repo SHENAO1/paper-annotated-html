@@ -27,7 +27,7 @@ BUILD_SCRIPT = SKILL_DIR / "scripts" / "build_html.py"
 SUMMARY_RE = re.compile(r"^(\d+)\s+error\(s\),\s+(\d+)\s+warning\(s\)$")
 STATS_RE = re.compile(
     r"^stats:\s+paras=(\d+)\s+gap=([0-9.]+)%\s+\((\d+)/(\d+)\)\s+"
-    r"colors=([^\s]+)\s+zh_ratio_median=([0-9.]+)$"
+    r"colors=([^\s]+)\s+zh_ratio_median=([0-9.]+|n/a)(?:\s+lang=([A-Za-z0-9_-]+))?$"
 )
 CANONICAL_COLORS = ("yellow", "red", "blue", "green", "purple")
 
@@ -60,12 +60,16 @@ def parse_build_output(stdout: str) -> dict:
                     colors_map[k.strip()] = int(v.strip())
             paras = int(m_st.group(1))
             gap_count = int(m_st.group(3))
+            med_raw = m_st.group(6)
+            med_val = None if med_raw == "n/a" else float(med_raw)
+            lang_val = (m_st.group(7) or "en").lower()
             stats = {
                 "paras": paras,
                 "gap_count": gap_count,
                 "gap_ratio": round(gap_count / paras, 4) if paras else 0.0,
                 "colors": colors_map,
-                "zh_ratio_median": float(m_st.group(6)),
+                "zh_ratio_median": med_val,
+                "lang": lang_val,
             }
 
     if error_count is None:
@@ -208,12 +212,25 @@ def grade(
             "detail": "all 5 colors present" if not missing_cols else f"missing color(s): {', '.join(missing_cols)}",
         }
 
+        lang = stats.get("lang", "en")
         med = stats["zh_ratio_median"]
-        zh_ok = min_zh_ratio <= med <= max_zh_ratio
-        checks["zh_ratio_median"] = {
-            "passed": zh_ok,
-            "detail": f"{med:.2f} {'in' if zh_ok else 'outside'} [{min_zh_ratio:.2f}, {max_zh_ratio:.2f}]",
-        }
+        if lang != "en":
+            checks["zh_ratio_median"] = {
+                "passed": True,
+                "skipped": True,
+                "detail": f"skipped for non-English source (lang={lang})",
+            }
+        elif med is None:
+            checks["zh_ratio_median"] = {
+                "passed": False,
+                "detail": "zh_ratio_median is n/a for English source",
+            }
+        else:
+            zh_ok = min_zh_ratio <= med <= max_zh_ratio
+            checks["zh_ratio_median"] = {
+                "passed": zh_ok,
+                "detail": f"{med:.2f} {'in' if zh_ok else 'outside'} [{min_zh_ratio:.2f}, {max_zh_ratio:.2f}]",
+            }
 
     if expected_profile is not None:
         meta_path = work_dir / "annot" / "meta.json"

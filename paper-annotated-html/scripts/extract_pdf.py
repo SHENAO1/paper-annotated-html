@@ -51,12 +51,18 @@ COVER_HINTS = [
     "take down policy", "document license", "downloaded from", "this is a pdf file of an article",
     "terms of use", "document version",
 ]
-CAPTION_RE = re.compile(r"^(Fig\.|Figure|Fig|TABLE|Table|Scheme|Chart)\s*([0-9]+|[IVXL]+)\s*[.:|]?", re.I)
+CAPTION_RE = re.compile(r"^(Fig\.|Figure|Fig|TABLE|Table|Scheme|Chart|图|表)\s*([0-9]+|[IVXL]+)\s*[.:|]?", re.I)
 REF_HEAD_RE = re.compile(r"^(references|bibliography|works cited|literature cited|参考文献)\s*$", re.I)
 NAMED_HEAD_RE = re.compile(
     r"^(abstract|keywords|index terms|introduction|conclusions?|discussion|acknowledg(e)?ments?|appendix(es)?|"
-    r"related work|background|methods?|results|materials and methods|limitations|future work)\s*$", re.I)
+    r"related work|background|methods?|results|materials and methods|limitations|future work|"
+    r"摘\s*要|引\s*言|结\s*论|结\s*语|结束语|致\s*谢|附\s*录)\s*$", re.I)
 EQNUM_RE = re.compile(r"\((\d+[a-z]?)\)\s*$")
+_CJK_CHAR_RE = re.compile(r"[\u3400-\u9fff\u3000-\u303f\uff00-\uffef]")
+
+
+def _is_cjk_char(ch: str) -> bool:
+    return bool(ch) and bool(_CJK_CHAR_RE.match(ch))
 
 
 def clean_text(s: str) -> str:
@@ -177,7 +183,8 @@ def page_lines(page, pno, force_cols=None):
 
     sizes = sorted(s[2] for s in spans)
     median = sizes[len(sizes) // 2] if sizes else 10
-    dropcaps = [s for s in spans if len(s[1].strip()) <= 2 and s[2] > 1.8 * median and s[1].strip().isalpha()]
+    dropcaps = [s for s in spans if len(s[1].strip()) <= 2 and s[2] > 1.8 * median
+                and s[1].strip().isascii() and s[1].strip().isalpha()]
     spans = [s for s in spans if s not in dropcaps]
 
     rows = {0: [], 1: [], 2: []}
@@ -210,7 +217,9 @@ def page_lines(page, pno, force_cols=None):
                 for i, s in enumerate(seg):
                     if i:
                         gap = s[0][0] - seg[i - 1][0][2]
-                        if gap > 0.15 * s[2] and not text.endswith(" ") and not s[1].startswith(" "):
+                        cjk_pair = bool(text) and bool(s[1]) and _is_cjk_char(text[-1]) and _is_cjk_char(s[1][0])
+                        thresh = (0.6 if cjk_pair else 0.15) * s[2]
+                        if gap > thresh and not text.endswith(" ") and not s[1].startswith(" "):
                             text += " "
                     text += s[1]
                 dom = max(seg, key=lambda s: len(s[1].strip()))
@@ -235,7 +244,9 @@ def page_lines(page, pno, force_cols=None):
                     continue
                 gap = b.x0 - a.x1
                 if abs(a.y1 - b.y1) < 1.5 and -1 < gap < 0.9 * max(a.size, b.size):
-                    a.text = a.text + ("" if gap < 0.15 * a.size else " ") + b.text
+                    cjk_pair = bool(a.text) and bool(b.text) and _is_cjk_char(a.text[-1]) and _is_cjk_char(b.text[0])
+                    thresh = (0.6 if cjk_pair else 0.15) * a.size
+                    a.text = a.text + ("" if gap < thresh else " ") + b.text
                     a.x1, a.y0, a.y1, a.col = b.x1, min(a.y0, b.y0), max(a.y1, b.y1), 0
                     lines.remove(b)
                     changed = True
@@ -319,16 +330,22 @@ def reading_order(lines, width, two_col):
 
 def heading_level(l: Line, body_size: float):
     t = l.text
-    if len(t) > 110 or t.endswith((",", ";")):
+    if len(t) > 110 or t.endswith((",", ";", "，", "；", "。")):
         return None
     styled = l.bold or l.italic or l.size > body_size * 1.08 or (t.isupper() and len(t) > 3)
     if re.match(r"^[IVXL]+\.?\s+[A-Z][A-Z0-9 ,:;&/\-–()']+$", t) and styled | t.isupper():
         return 1
     if re.match(r"^\d+\.?\s+[A-Z]", t) and (l.bold or l.size > body_size * 1.08) and not t.endswith("."):
         return 1
-    if re.match(r"^\d+\.\d+\.?\s+\S", t) and (l.bold or l.italic):
+    if re.match(r"^\d{1,2}(?:[.、．]\s*|\s+)[\u3400-\u9fff]", t) and (l.bold or l.size > body_size * 1.08) and len(t) <= 45 and not t.endswith("."):
+        return 1
+    if re.match(r"^(?:[一二三四五六七八九十]+[、.．]\s*|第[一二三四五六七八九十百0-9]+[章节篇]\s*)\S", t) and styled and len(t) <= 45:
+        return 1
+    if re.match(r"^\d+\.\d+\.?\s+\S", t) and (l.bold or l.italic or l.size > body_size * 1.04):
         return 2
-    if re.match(r"^\d+\.\d+\.\d+\.?\s+\S", t) and (l.bold or l.italic):
+    if re.match(r"^[（(][一二三四五六七八九十]+[）)]\s*\S", t) and styled and len(t) <= 45:
+        return 2
+    if re.match(r"^\d+\.\d+\.\d+\.?\s+\S", t) and (l.bold or l.italic or l.size > body_size * 1.04):
         return 3
     if re.match(r"^[A-Z]\.\s+[A-Z][^.]{1,80}$", t) and l.italic:
         return 2
@@ -361,11 +378,16 @@ def classify(lines, body_size, page_h, repeated):
 def join_lines(prev: str, nxt: str) -> str:
     if not prev:
         return nxt
-    if prev.endswith("-") and len(prev) > 1 and prev[-2].isalpha():
-        if nxt[:1].islower():
-            return prev[:-1] + nxt  # de-hyphenate "con-\nnection"
-        return prev + nxt  # keep compound hyphen "20-\nkV"
+    if not nxt:
+        return prev
+    if prev.endswith("-") and len(prev) > 1:
+        if prev[-2].isascii() and prev[-2].isalpha() and nxt[:1].isascii() and nxt[:1].islower():
+            return prev[:-1] + nxt  # de-hyphenate English "con-\nnection"
+        if prev[-2].isalnum() or _is_cjk_char(prev[-2]):
+            return prev + nxt  # keep compound hyphen "20-\nkV", "PMF-\nFFT", "抗干扰-\n架构"
     if prev.endswith(("—", "–", "/")):
+        return prev + nxt
+    if _is_cjk_char(prev[-1]) and _is_cjk_char(nxt[0]):
         return prev + nxt
     return prev + " " + nxt
 
@@ -422,7 +444,9 @@ def extract(pdf: Path, out: Path, skip_pages: set[int], dpi: int):
     for pno, page, ls, _ in pages[:1]:
         big = max((l for l in ls if l.kind != "dropcap"), key=lambda l: l.size)
         title_candidates = [l for l in ls if abs(l.size - big.size) < 0.6 and l.y0 < page.rect.height * 0.45]
-        title = " ".join(l.text for l in sorted(title_candidates, key=lambda l: (round(l.y0 / 4), l.x0)))
+        title = ""
+        for tl in sorted(title_candidates, key=lambda l: (round(l.y0 / 4), l.x0)):
+            title = join_lines(title, tl.text)
 
     ordered = []  # (line, page_obj)
     figures = []
@@ -476,7 +500,7 @@ def extract(pdf: Path, out: Path, skip_pages: set[int], dpi: int):
         blocks = []
         for cap in sorted((l for l in ls if l.kind == "caption"), key=lambda l: l.y0):
             m = CAPTION_RE.match(cap.text)
-            is_table = m.group(1).lower().startswith("tab")
+            is_table = m.group(1).lower().startswith("tab") or m.group(1) == "表"
             fid = ("T" if is_table else "F") + m.group(2)
             span = col_span(cap)
 
@@ -490,7 +514,7 @@ def extract(pdf: Path, out: Path, skip_pages: set[int], dpi: int):
                 if not cont:
                     break
                 c = min(cont, key=lambda l: l.y0)
-                cap.text += " " + c.text
+                cap.text = join_lines(cap.text, c.text)
                 c.kind = "caption_cont"
                 bottom = c.y1
             blocks.append({"cap": cap, "fid": fid, "table": is_table, "span": span, "top": cap.y0, "bottom": bottom})
@@ -660,8 +684,8 @@ def extract(pdf: Path, out: Path, skip_pages: set[int], dpi: int):
                 in_refs = False  # appendix after references
             if not in_refs:
                 seen_heading = True
-                if re.match(r"^abstract", t, re.I):
-                    cur["title"] = "Abstract"
+                if re.match(r"^(?:abstract|摘\s*要)", t, re.I):
+                    cur["title"] = t if re.match(r"^摘\s*要", t) else "Abstract"
                     cur["items"] = []
                     close_para()
                 else:
@@ -678,10 +702,10 @@ def extract(pdf: Path, out: Path, skip_pages: set[int], dpi: int):
             prev_line = l
             continue
         if not seen_heading and cur["id"] == "S0":
-            if re.match(r"^abstract\s*[—–:\-.]", t, re.I):
+            if re.match(r"^(?:abstract|摘\s*要)\s*[—–:\-.：]", t, re.I):
                 seen_heading = True
-                cur["title"] = "Abstract"
-                t = re.sub(r"^abstract\s*[—–:\-.]\s*", "", t, flags=re.I)
+                cur["title"] = "摘要" if re.match(r"^摘\s*要", t) else "Abstract"
+                t = re.sub(r"^(?:abstract|摘\s*要)\s*[—–:\-.：]\s*", "", t, flags=re.I)
             else:
                 front_text.append(t)
                 continue
@@ -707,7 +731,7 @@ def extract(pdf: Path, out: Path, skip_pages: set[int], dpi: int):
                     start_new = True
             else:
                 # column/page change: continue only if paragraph looks unfinished or new line not indented
-                if l.x0 > left + 6 and re.search(r"[.?!:\"”)]$", para["text"]):
+                if l.x0 > left + 6 and re.search(r"[.?!:\"”)）。！？：”』」》]$", para["text"]):
                     start_new = True
         if start_new:
             para = {"kind": "para", "text": t, "page": l.page}
@@ -730,7 +754,7 @@ def extract(pdf: Path, out: Path, skip_pages: set[int], dpi: int):
     # keywords/index terms paragraphs -> flag them
     for s in sections:
         for it in s["items"]:
-            if it["kind"] == "para" and re.match(r"^(index terms|keywords)\s*[—–:\-]", it["text"], re.I):
+            if it["kind"] == "para" and re.match(r"^(?:index terms|keywords|关\s*键\s*词)\s*[—–:\-：]", it["text"], re.I):
                 it["kind"] = "keywords"
     # ids
     sections = [s for s in sections if s["items"] or s["level"] == 1]
@@ -787,7 +811,7 @@ def extract(pdf: Path, out: Path, skip_pages: set[int], dpi: int):
         for it in s["items"]:
             if it["kind"] == "para" and len(it["text"]) < 60:
                 report.append(f"short paragraph {it['id']}: {it['text']!r} (heading? fragment?)")
-            if it["kind"] == "para" and not re.search(r"[.?!:\"”)\]]$", it["text"]):
+            if it["kind"] == "para" and not re.search(r"[.?!:\"”)\]）。！？：”』」》]$", it["text"]):
                 report.append(f"unfinished paragraph {it['id']}: ...{it['text'][-50:]!r} (split across a figure/page?)")
     (out / "extract_report.txt").write_text("\n".join(report), encoding="utf-8")
     return src, report

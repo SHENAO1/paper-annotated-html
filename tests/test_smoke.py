@@ -681,6 +681,43 @@ class ExtractTests(Base):
         }
         self.assertEqual(recorded_pdfs, {zh1.name, zh2.name, long1.name, long2.name})
 
+    def test_extract_chinese_generated_pdf(self):
+        import fitz
+        pdf = self.tmp / "chinese_paper.pdf"
+        doc = fitz.open()
+        page = doc.new_page()
+        page.insert_text((72, 72), "基于折叠滤波器的示例系统研究", fontsize=16, fontname="china-s")
+        page.insert_text((72, 115), "一、引言", fontsize=13, fontname="china-s")
+        page.insert_text((72, 140), "现代通信系统在复杂信道下需要快速捕获信号以降低", fontsize=10, fontname="china-s")
+        page.insert_text((72, 155), "系统延迟并提升抗干扰能力。这里采用抗干扰-", fontsize=10, fontname="china-s")
+        page.insert_text((72, 170), "低复杂度架构来实现稳健检测。", fontsize=10, fontname="china-s")
+        page.insert_text((72, 210), "1 系统模型", fontsize=13, fontname="china-s")
+        page.insert_text((72, 235), "本节建立基带接收信号的离散数学模型并分析噪声。", fontsize=10, fontname="china-s")
+        doc.save(pdf)
+        doc.close()
+
+        run(SCRIPTS / "extract_pdf.py", pdf)
+        work = self.tmp / "chinese-paper_work"
+        src = json.loads((work / "source.json").read_text(encoding="utf-8"))
+        titles = [s["title"] for s in src["sections"]]
+        self.assertIn("一、引言", titles)
+        self.assertIn("1 系统模型", titles)
+
+        s_intro = next(s for s in src["sections"] if s["title"] == "一、引言")
+        joined = " ".join(it.get("text", "") for it in s_intro["items"])
+        self.assertIn("降低系统延迟", joined)
+        self.assertNotIn("降低 系统延迟", joined)
+        self.assertIn("抗干扰-低复杂度架构", joined)
+        self.assertNotIn("抗干扰- 低复杂度", joined)
+
+        # Direct join_lines checks for Chinese and English hyphenation
+        import extract_pdf
+        self.assertEqual(extract_pdf.join_lines("需要快速捕获", "以降低延迟"), "需要快速捕获以降低延迟")
+        self.assertEqual(extract_pdf.join_lines("抗干扰-", "低复杂度"), "抗干扰-低复杂度")
+        self.assertEqual(extract_pdf.join_lines("抗干扰-", "abc"), "抗干扰-abc")
+        self.assertEqual(extract_pdf.join_lines("con-", "nection"), "connection")
+        self.assertEqual(extract_pdf.join_lines("20-", "kV"), "20-kV")
+
 
 class PackagingTests(Base):
     def test_package(self):
@@ -1521,6 +1558,391 @@ class EvalMetricsTests(Base):
             run(self.EVALS / "library-two-synthetic-papers" / "setup_fixture.py", lib_dir)
             pdfs = sorted((lib_dir / "library").glob("*.pdf"))
             self.assertEqual(len(pdfs), 2)
+
+
+class NonEnglishSupportTests(Base):
+    GRADER = ROOT / "paper-annotated-html" / "evals" / "grade_metrics.py"
+
+    def _make_zh_work(self, name: str = "zh_work", with_rewrite: bool = False, explicit_lang: str | None = None) -> Path:
+        work = self.tmp / name
+        (work / "annot").mkdir(parents=True)
+        src = {
+            "proofread": True,
+            "meta": {
+                "title": "基于辅助矢量的示例捕获方法",
+                "authors": "甲某某，乙某某",
+                "venue": "示例电子学报",
+                "year": "2026",
+                "doi": "10.1000/zh-example",
+                "pdf": "zh.pdf",
+                "front_text": "",
+            },
+            "sections": [
+                {
+                    "id": "S0",
+                    "title": "摘要",
+                    "level": 1,
+                    "items": [
+                        {
+                            "id": "S0.P1",
+                            "kind": "para",
+                            "page": 1,
+                            "text": "针对高阶导航信号多峰模糊难题，本文提出一种基于BOC辅助矢量的无模糊捕获算法，并在统一仿真平台上与既有方法进行系统对比。实验结果表明，在低信噪比条件下该算法的检测概率达到 92%，且运算复杂度保持在可控范围。",
+                        },
+                        {
+                            "id": "S0.K1",
+                            "kind": "keywords",
+                            "page": 1,
+                            "text": "关键词：辅助矢量；捕获算法；低信噪比",
+                        },
+                    ],
+                },
+                {
+                    "id": "S1",
+                    "title": "1 引言",
+                    "level": 1,
+                    "items": [
+                        {
+                            "id": "S1.P1",
+                            "kind": "para",
+                            "page": 1,
+                            "text": "传统相关算法存在多峰模糊问题，可能导致误锁副峰！本文通过移位相减构造局部辅助矢量消除副峰。",
+                        }
+                    ],
+                },
+                {
+                    "id": "S2",
+                    "title": "2 结论",
+                    "level": 1,
+                    "items": [
+                        {
+                            "id": "S2.P1",
+                            "kind": "para",
+                            "page": 2,
+                            "text": "综合仿真数据来看，该方法在单一加性高斯白噪声模型下运行稳健且实现简洁，但尚未在多径衰落信道中开展实测验证，后续仍需补充硬件平台实验。",
+                        }
+                    ],
+                },
+            ],
+        }
+        (work / "source.json").write_text(json.dumps(src, ensure_ascii=False, indent=2), encoding="utf-8")
+        meta = {
+            "profile": "design",
+            "title_zh": "基于辅助矢量的示例捕获方法",
+            "course": "",
+            "overview_final": True,
+            "glossary": [
+                {"term": "辅助矢量", "aliases": ["局部辅助矢量"], "zh": "辅助矢量", "def": "用于消除相关副峰的本地序列。"},
+                {"term": "SOC", "aliases": [], "zh": "荷电状态", "def": "电池剩余电量比例。"},
+            ],
+            "overview": {
+                "skeleton": {
+                    "problem": {"text": "传统相关器存在多峰误锁。", "refs": ["S1.P1"]},
+                    "claim": {"text": "辅助矢量可消除副峰模糊。", "refs": ["S0.P1"]},
+                    "evidence": {"text": "仿真检测概率达到 92%。", "refs": ["S0.P1"]},
+                    "rebuttal": {"text": "作者承认尚未验证多径信道。", "refs": ["S2.P1"]},
+                    "conclusion": {"text": "方案有效但泛化范围待检验。", "refs": ["S2"]},
+                },
+                "thesis": {"zh": "利用局部辅助矢量消除相关副峰，可提升低信噪比捕获可靠性。"},
+                "strongest": {"text": "算法构造与多峰痛点直接对应。", "refs": ["S1.P1"]},
+                "weakest": {"text": "缺少多径信道下的实测验证。", "refs": ["S2.P1"]},
+            },
+        }
+        if explicit_lang is not None:
+            meta["source_lang"] = explicit_lang
+        (work / "annot" / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+
+        def item_entry(hl, note, rewrite=""):
+            d = {"hl": hl, "note": note}
+            if with_rewrite and rewrite:
+                d["zh"] = rewrite
+            return d
+
+        (work / "annot" / "S0.json").write_text(
+            json.dumps(
+                {
+                    "section": "S0",
+                    "items": {
+                        "S0.P1": item_entry(
+                            [["BOC辅助矢量", "red"], ["无模糊捕获算法", "yellow"], ["检测概率达到 92%", "blue"]],
+                            {
+                                "func": "给出方法与核心结果",
+                                "role": "开篇交代提出算法及低信噪比下的检测率收益。",
+                                "craft": "将方法名称与 92% 量化指标并列呈现。",
+                                "stage": "claim",
+                            },
+                            rewrite="这篇文章用 BOC 辅助矢量做无模糊捕获，在弱信号下检测率达到 92%。",
+                        )
+                    },
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        (work / "annot" / "S1.json").write_text(
+            json.dumps(
+                {
+                    "section": "S1",
+                    "items": {
+                        "S1.P1": item_entry(
+                            [["移位相减构造局部辅助矢量", "purple"]],
+                            {
+                                "func": "指出多峰痛点并引出方案",
+                                "role": "衔接背景问题与本文辅助矢量构造思路。",
+                                "craft": "先点出误锁风险再给出移位相减的操作机制。",
+                                "gap": "未交代移位步长对主峰信噪比损耗的影响。",
+                                "stage": "problem",
+                            },
+                            rewrite="旧办法容易锁错副峰，本文用移位相减造出辅助矢量把副峰消掉。",
+                        )
+                    },
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        (work / "annot" / "S2.json").write_text(
+            json.dumps(
+                {
+                    "section": "S2",
+                    "items": {
+                        "S2.P1": item_entry(
+                            [["尚未在多径衰落信道中开展实测验证", "green"]],
+                            {
+                                "func": "限定适用边界",
+                                "role": "总结有效范围并承认多径实测缺口。",
+                                "craft": "主动交代未覆盖的信道条件。",
+                                "stage": "rebuttal",
+                            },
+                            rewrite="目前只在单一噪声模型下有效，还没在多径衰落信道里实测。",
+                        )
+                    },
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        return work
+
+    def _make_ko_work(self, name: str = "ko_work", include_zh: bool = True) -> Path:
+        work = self.tmp / name
+        (work / "annot").mkdir(parents=True)
+        src = {
+            "proofread": True,
+            "meta": {"title": "실시간 위성항법 수신기 설계", "authors": "홍길동", "venue": "JPNT", "year": "2026", "doi": ""},
+            "sections": [
+                {
+                    "id": "S0",
+                    "title": "초록",
+                    "level": 1,
+                    "items": [
+                        {
+                            "id": "S0.P1",
+                            "kind": "para",
+                            "page": 1,
+                            "text": "본 논문은 실시간 다중 위성항법 신호 처리를 위한 병렬 수신기 구조를 제안한다. 실험 결과 95% 확률로 위치 오차 12.5 m 이내를 달성하였으며 이는 기존 방식과 비교해 안정적이다.",
+                        }
+                    ],
+                },
+                {
+                    "id": "S1",
+                    "title": "1. 서론",
+                    "level": 1,
+                    "items": [
+                        {
+                            "id": "S1.P1",
+                            "kind": "para",
+                            "page": 1,
+                            "text": "기존 하드웨어 수신기는 고정된 아날로그 및 디지털 회로 구조 때문에 새로운 위성 신호 규격에 유연하게 대응하기 어렵다. 따라서 다양한 주파수 대역과 변조 방식을 동시에 수용하기 위해서는 소프트웨어 기반 병렬 처리가 필요하다.",
+                        }
+                    ],
+                },
+            ],
+        }
+        (work / "source.json").write_text(json.dumps(src, ensure_ascii=False, indent=2), encoding="utf-8")
+        meta = {
+            "profile": "design",
+            "title_zh": "实时卫星导航接收机设计",
+            "course": "",
+            "overview_final": True,
+            "glossary": [{"term": "병렬 수신기", "aliases": [], "zh": "并行接收机", "def": "利用多线程或 GPU 并行处理导航信号的接收机。"}],
+            "overview": {
+                "skeleton": {
+                    "problem": {"text": "传统硬接收机难以适配新信号。", "refs": ["S1.P1"]},
+                    "claim": {"text": "软件并行接收机可实现实时处理。", "refs": ["S0.P1"]},
+                    "evidence": {"text": "实验在 95% 概率下误差小于 12.5 m。", "refs": ["S0.P1"]},
+                    "rebuttal": {"text": "仅测试了开阔场景。", "refs": ["S0.P1"]},
+                    "conclusion": {"text": "架构满足实时定位需求。", "refs": ["S0.P1"]},
+                },
+                "thesis": {"zh": "软件并行接收机架构可在多星座下满足 12.5 m 精度要求。"},
+                "strongest": {"text": "架构灵活且达到 12.5 m 实测精度。", "refs": ["S0.P1"]},
+                "weakest": {"text": "缺少遮挡环境实测。", "refs": ["S1.P1"]},
+            },
+        }
+        (work / "annot" / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+
+        s0_item = {
+            "hl": [["병렬 수신기 구조", "red"], ["95% 확률로 위치 오차 12.5 m", "blue"], ["실시간 다중 위성항법", "yellow"]],
+            "note": {
+                "func": "概述并行架构与实测指标",
+                "role": "交代核心设计与 12.5 m 精度证据。",
+                "craft": "把设计目标与 95% 概率指标紧凑串联。",
+                "gap": "未交代测试环境遮挡情况。",
+                "stage": "claim",
+            },
+        }
+        s1_item = {
+            "hl": [["유연하게 대응하기 어렵다", "green"], ["소프트웨어 기반 병렬 처리", "purple"]],
+            "note": {
+                "func": "交代硬件局限与软件动机",
+                "role": "由硬接收机僵化引出软件并行处理需求。",
+                "craft": "从可扩展性痛点切入架构选择。",
+                "stage": "problem",
+            },
+        }
+        if include_zh:
+            s0_item["zh"] = "本文提出面向实时多星座卫星导航信号处理的并行接收机架构。实验在 95% 概率下将定位误差控制在 12.5 m 以内，相较既有方案更为稳定。"
+            s1_item["zh"] = "传统硬件接收机难以灵活适配新型卫星信号，因此需要采用基于软件的并行处理架构。"
+        (work / "annot" / "S0.json").write_text(
+            json.dumps({"section": "S0", "title_zh": "摘要", "items": {"S0.P1": s0_item}}, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        (work / "annot" / "S1.json").write_text(
+            json.dumps({"section": "S1", "title_zh": "引言", "items": {"S1.P1": s1_item}}, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        return work
+
+    def test_auto_detect_and_manual_override_source_lang(self):
+        zh_work = self._make_zh_work("zh_auto")
+        ko_work = self._make_ko_work("ko_auto")
+
+        # Auto-detect zh, ko, en
+        zh_status = run(SCRIPTS / "build_html.py", zh_work, "--status").stdout
+        self.assertIn("source_lang: zh (auto)", zh_status)
+        self.assertIn("annotated: 3/3 items", zh_status)
+
+        ko_status = run(SCRIPTS / "build_html.py", ko_work, "--status").stdout
+        self.assertIn("source_lang: ko (auto)", ko_status)
+
+        en_status = run(SCRIPTS / "build_html.py", FIXTURE, "--status").stdout
+        self.assertIn("source_lang: en (auto)", en_status)
+
+        # Manual override via meta.json source_lang
+        zh_override = self._make_zh_work("zh_override", explicit_lang="ja")
+        ov_status = run(SCRIPTS / "build_html.py", zh_override, "--status").stdout
+        self.assertIn("source_lang: ja (meta.json)", ov_status)
+        # Because overridden to 'ja' (not 'zh'), missing zh must now error
+        r_err = run(SCRIPTS / "build_html.py", zh_override, "--check", ok=False)
+        self.assertNotEqual(r_err.returncode, 0)
+        self.assertIn("missing Chinese translation", r_err.stdout)
+        self.assertIn("lang=ja", r_err.stdout)
+
+    def test_chinese_source_builds_without_zh_and_with_collapsed_rewrite(self):
+        # 1. Without zh: 0 errors, 0 warnings, lang-zh serif class, no zh toggle button
+        work_nozh = self._make_zh_work("zh_nozh", with_rewrite=False)
+        out_nozh = self.tmp / "zh_nozh.html"
+        r = run(SCRIPTS / "build_html.py", work_nozh, "--out", out_nozh)
+        self.assertIn("0 error(s), 0 warning(s)", r.stdout)
+        self.assertIn("zh_ratio_median=n/a lang=zh", r.stdout)
+        page_nozh = out_nozh.read_text(encoding="utf-8")
+        self.assertIn('<body class="lang-zh no-zh">', page_nozh)
+        self.assertIn("body.lang-zh .en", page_nozh)
+        self.assertNotIn("中文译文", page_nozh)
+        self.assertNotIn("白话改写", page_nozh)
+        # Chinese glossary tooltip matched on "BOC辅助矢量" (adjacent ASCII 'C')
+        self.assertIn('data-tip="辅助矢量', page_nozh)
+
+        # 2. With rewrite zh: renders rewrite, header toggle is "白话改写" and collapsed by default
+        work_rw = self._make_zh_work("zh_rw", with_rewrite=True)
+        out_rw = self.tmp / "zh_rw.html"
+        r2 = run(SCRIPTS / "build_html.py", work_rw, "--out", out_rw)
+        self.assertIn("0 error(s), 0 warning(s)", r2.stdout)
+        page_rw = out_rw.read_text(encoding="utf-8")
+        self.assertIn('<body class="lang-zh no-zh">', page_rw)
+        self.assertIn('data-pref-key="zh_rewrite" aria-pressed="false">白话改写</button>', page_rw)
+        self.assertIn("这篇文章用 BOC 辅助矢量做无模糊捕获", page_rw)
+
+    def test_korean_source_checks_and_grade_metrics(self):
+        # Missing zh -> errors
+        ko_missing = self._make_ko_work("ko_missing", include_zh=False)
+        r_err = run(SCRIPTS / "build_html.py", ko_missing, "--check", ok=False)
+        self.assertNotEqual(r_err.returncode, 0)
+        self.assertIn("missing Chinese translation", r_err.stdout)
+
+        # Complete ko work -> 0 errors, 0 warnings, skips ratio & hedging, prints n/a + lang=ko
+        ko_ok = self._make_ko_work("ko_ok", include_zh=True)
+        r_ok = run(SCRIPTS / "build_html.py", ko_ok, "--check")
+        self.assertIn("0 error(s), 0 warning(s)", r_ok.stdout)
+        self.assertIn("zh_ratio_median=n/a lang=ko", r_ok.stdout)
+
+        # Missing number in Korean source is STILL caught; English residue in zh is STILL caught
+        s0p = ko_ok / "annot" / "S0.json"
+        s0 = json.loads(s0p.read_text(encoding="utf-8"))
+        s0["items"]["S0.P1"]["zh"] = "本文提出并行接收机架构，experimental 表现优于既有方案。"
+        s0p.write_text(json.dumps(s0, ensure_ascii=False, indent=2), encoding="utf-8")
+        r_warn = run(SCRIPTS / "build_html.py", ko_ok, "--check")
+        self.assertIn("0 error(s)", r_warn.stdout)
+        self.assertIn("translation misses number(s)", r_warn.stdout)
+        self.assertIn("12.5", r_warn.stdout)
+        self.assertIn("keeps English words untranslated", r_warn.stdout)
+        self.assertNotIn("translation looks", r_warn.stdout)
+
+        # grade_metrics.py parses zh_ratio_median=n/a & lang=ko and skips ratio check with reason
+        ko_clean = self._make_ko_work("ko_clean", include_zh=True)
+        gr = run(self.GRADER, ko_clean, "--profile", "design")
+        gdata = json.loads(gr.stdout)
+        self.assertTrue(gdata["passed"])
+        self.assertEqual(gdata["stats"]["lang"], "ko")
+        self.assertIsNone(gdata["stats"]["zh_ratio_median"])
+        self.assertTrue(gdata["checks"]["zh_ratio_median"]["passed"])
+        self.assertTrue(gdata["checks"]["zh_ratio_median"]["skipped"])
+        self.assertIn("lang=ko", gdata["checks"]["zh_ratio_median"]["detail"])
+
+        # grade_metrics.py also passes on Chinese paper without zh
+        zh_clean = self._make_zh_work("zh_clean", with_rewrite=False)
+        gr_zh = run(self.GRADER, zh_clean, "--profile", "design")
+        gdata_zh = json.loads(gr_zh.stdout)
+        self.assertTrue(gdata_zh["passed"])
+        self.assertEqual(gdata_zh["stats"]["lang"], "zh")
+        self.assertTrue(gdata_zh["checks"]["zh_ratio_median"]["skipped"])
+
+    def test_non_english_item_words_outline_and_glossary_tip(self):
+        # 1. item_words conversion for en, zh, ko, and mixed
+        self.assertEqual(build_html.item_words({"text": "one two three four five"}), 5)
+        self.assertEqual(build_html.item_words({"text": "一二三四五六七八九十" * 16}), 100)  # 160 Hanzi / 1.6 = 100
+        self.assertEqual(build_html.item_words({"text": "가나다라마바사아자차카" * 20}), 100)  # 220 Hangul / 2.2 = 100
+        self.assertEqual(build_html.item_words({"text": "USRP 신호처리" + "가" * 18}), round(1 + 22 / 2.2))
+
+        # 2. _first_sentence handles Chinese sentence punctuation 。！？
+        self.assertEqual(
+            build_html._first_sentence("本文提出一种快速捕获算法。第二句不应出现在提纲里。"),
+            "本文提出一种快速捕获算法。",
+        )
+        self.assertEqual(
+            build_html._first_sentence("传统方案容易误锁副峰！本文用移位相减消除副峰。"),
+            "传统方案容易误锁副峰！",
+        )
+        self.assertEqual(
+            build_html._first_sentence("如何在低信噪比下消除副峰？这是本文的核心问题。"),
+            "如何在低信噪比下消除副峰？",
+        )
+        # --outline end-to-end on Chinese work dir
+        zh_work = self._make_zh_work("zh_outline")
+        out_ol = run(SCRIPTS / "build_html.py", zh_work, "--outline").stdout
+        self.assertIn("针对高阶导航信号多峰模糊难题，本文提出一种基于BOC辅助矢量的无模糊捕获算法", out_ol)
+        self.assertNotIn("检测概率达到 92%", out_ol)
+
+        # 3. glossary_tip matches Chinese terms even next to ASCII chars, while keeping ASCII whole-word boundaries
+        tips = {"辅助矢量": "辅助矢量\n定义", "soc": "荷电状态\n定义", "b1c信号": "北斗信号\n定义"}
+        self.assertEqual(build_html.glossary_tip("可配置辅助矢量构造", tips), "辅助矢量\n定义")
+        self.assertEqual(build_html.glossary_tip("基于BOC辅助矢量2", tips), "辅助矢量\n定义")
+        self.assertEqual(build_html.glossary_tip("北斗B1C信号捕获", tips), "北斗信号\n定义")
+        self.assertIsNone(build_html.glossary_tip("social support", tips))
+        self.assertEqual(build_html.glossary_tip("state of charge (SOC)", tips), "荷电状态\n定义")
 
 
 if __name__ == "__main__":

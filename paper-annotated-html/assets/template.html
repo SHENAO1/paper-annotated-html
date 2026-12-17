@@ -145,6 +145,12 @@ section.sec { padding-top: 10px; }
 .en { font-family: var(--serif-en); font-size: 17px; line-height: 1.78; margin: 0; hyphens: auto; text-align: left; overflow-wrap: anywhere; }
 .en.kw { font-size: 15px; color: var(--ink-2); }
 .en .runin { font-weight: 700; }
+body.lang-zh .en,
+body.lang-zh .topbar h1,
+body.lang-zh .sec-head h2,
+body.lang-zh figcaption .cap-en,
+body.lang-zh table.data { font-family: var(--serif-zh); }
+body.lang-zh .en { hyphens: none; line-height: 1.9; }
 .split { height: 0; border: 0; border-top: 1px solid var(--rule); margin: 14px 0; }
 .zh { font-family: var(--serif-zh); font-size: 15.5px; line-height: 1.95; background: var(--zh-bg); border-left: 2px solid var(--zh-line); padding: 12px 16px; margin: 0; color: #3a3428; overflow-wrap: anywhere; }
 body.no-zh .zh, body.no-zh .split { display: none; }
@@ -443,7 +449,7 @@ body.dark footer { color: #8b93a3; }
 %%WIDGET_CSS%%
 </style>
 </head>
-<body>
+<body class="%%BODY_CLASS%%">
 <header class="topbar">
   <div class="inner">
     <div class="titles">
@@ -455,7 +461,7 @@ body.dark footer { color: #8b93a3; }
     <div class="controls">
       <div class="legend" role="group" aria-label="高亮维度（点击开关）">%%LEGEND%%</div>
       <div class="viewtoggles" role="group" aria-label="显示与筛选">
-        <button type="button" data-view="zh" aria-pressed="true">中文译文</button>
+        %%ZH_TOGGLE%%
         <button type="button" data-view="notes" aria-pressed="true">批注栏</button>
         <button type="button" id="filter-gap" aria-pressed="false" title="只显示包含潜在漏洞批注的段落">只看潜在漏洞</button>
         <select id="filter-stage" class="stage-select" aria-label="按逻辑骨架阶段筛选">
@@ -469,7 +475,7 @@ body.dark footer { color: #8b93a3; }
 </header>
 <nav class="secnav" aria-label="章节"><div class="inner"><div class="secnav-links">%%SECNAV%%</div>%%WIDGET_NAV%%%%OVERVIEW_NAV%%</div></nav>
 <main>
-  <div class="colheads"><div>原文 · 译文</div><div class="c2">逐段批注</div></div>
+  <div class="colheads"><div>%%COL1_HEAD%%</div><div class="c2">逐段批注</div></div>
 %%BODY%%
   <div class="filter-empty" id="filter-empty" hidden>
     <span>当前筛选条件下没有匹配的段落。</span>
@@ -526,13 +532,13 @@ body.dark footer { color: #8b93a3; }
   }
   var prefs = readPrefs();
   document.querySelectorAll('.viewtoggles button[data-view]').forEach(function (b) {
-    var key = b.dataset.view;
-    if (typeof prefs[key] === 'boolean') setViewToggle(b, prefs[key]);
+    var prefKey = b.dataset.prefKey || b.dataset.view;
+    if (typeof prefs[prefKey] === 'boolean') setViewToggle(b, prefs[prefKey]);
     b.addEventListener('click', function () {
       var on = b.getAttribute('aria-pressed') !== 'true';
       setViewToggle(b, on);
       var patch = {};
-      patch[key] = on;
+      patch[prefKey] = on;
       savePrefs(patch);
     });
   });

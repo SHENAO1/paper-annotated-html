@@ -45,9 +45,41 @@ ASSETS = HERE.parent / "assets"
 MISSING = "⟨?⟩"
 MISSING_RE = re.compile(r"⟨\?[^⟩]*⟩")   # ⟨?⟩, or ⟨?FONT:code⟩ as written by extract_pdf.py
 CJK = re.compile(r"[㐀-鿿]")
+HANGUL = re.compile(r"[\uac00-\ud7a3]")
 EN_WORD = re.compile(r"[A-Za-z]+(?:[-'][A-Za-z]+)*")
-CAP_PREFIX = re.compile(r"^((?:Fig\.|Figure|Fig|TABLE|Table|Scheme|Chart)\s*(?:[0-9]+|[IVXL]+)\s*[.:|]?)\s*", re.I)
+CAP_PREFIX = re.compile(r"^((?:Fig\.|Figure|Fig|TABLE|Table|Scheme|Chart|图|表)\s*(?:[0-9]+|[IVXL]+)\s*[.:|]?)\s*", re.I)
 SEC_NUM = re.compile(r"^((?:[IVXL]+|[0-9]+(?:\.[0-9]+)*|[A-Z])\.?)\s+")
+
+
+def detect_source_lang(src: dict, meta: dict | None = None) -> str:
+    """Resolve the source paper language: explicit meta.source_lang first, else auto-detect from body paragraphs."""
+    if isinstance(meta, dict):
+        explicit = str(meta.get("source_lang") or "").strip().lower()
+        if explicit:
+            return explicit
+    para_text = "".join(
+        str(it.get("text", "") or "")
+        for s in (src.get("sections") or [])
+        if isinstance(s, dict)
+        for it in (s.get("items") or [])
+        if isinstance(it, dict) and it.get("kind") == "para"
+    )
+    non_ws = re.sub(r"\s+", "", para_text)
+    if not non_ws:
+        return "en"
+    total = len(non_ws)
+    if len(CJK.findall(non_ws)) / total >= 0.30:
+        return "zh"
+    if len(HANGUL.findall(non_ws)) / total >= 0.30:
+        return "ko"
+    return "en"
+
+
+def _term_boundary_pattern(term: str) -> str:
+    """Apply ASCII alphanumeric word boundaries only on edges that start/end with ASCII alphanumerics."""
+    left = r"(?<![A-Za-z0-9])" if term and term[0].isascii() and term[0].isalnum() else ""
+    right = r"(?![A-Za-z0-9])" if term and term[-1].isascii() and term[-1].isalnum() else ""
+    return left + re.escape(term) + right
 
 
 def esc(s) -> str:
@@ -178,12 +210,12 @@ def find_spans(text: str, hls, where: str, errors: list):
 
 
 def glossary_tip(phrase: str, tips: dict):
-    """Exact glossary term first, else the longest term/alias that occurs as whole words in the phrase."""
+    """Exact glossary term first, else the longest term/alias occurring in the phrase (whole-word on ASCII edges)."""
     p = phrase.lower().strip()
     if p in tips:
         return tips[p]
     for term in sorted(tips, key=len, reverse=True):
-        if re.search(r"(?<![a-z0-9])" + re.escape(term) + r"(?![a-z0-9])", p):
+        if re.search(_term_boundary_pattern(term), p, re.I):
             return tips[term]
     return None
 
@@ -478,7 +510,7 @@ def _prepare_glossary_checks(glossary: list) -> list[dict]:
                     zh_opts.add(t[:-5])
             if not _is_math_symbol_alias(t):
                 flags = 0 if (t.isupper() and len(t) <= 5) else re.I
-                match_patterns.append(re.compile(r"(?<![A-Za-z0-9])" + re.escape(t) + r"(?![A-Za-z0-9])", flags))
+                match_patterns.append(re.compile(_term_boundary_pattern(t), flags))
         if match_patterns:
             entries.append({"term": g.get("term", ""), "zh": zh_raw, "patterns": match_patterns,
                             "zh_opts": zh_opts, "misses": []})
@@ -491,7 +523,10 @@ def residue_words(zh: str, allow: set) -> list:
     return sorted({w for w in RESIDUE_WORD.findall(bare) if w not in allow and w not in RESIDUE_OK})
 
 
-def check_zh(zh: str, en: str, where: str, errors: list, warnings: list, allow: set = frozenset()):
+def check_zh(zh: str, en: str, where: str, errors: list, warnings: list, allow: set = frozenset(),
+             source_lang: str = "en"):
+    if source_lang == "zh":
+        return
     if not zh or not zh.strip():
         errors.append(f"{where}: missing Chinese translation (zh)")
         return
@@ -500,14 +535,15 @@ def check_zh(zh: str, en: str, where: str, errors: list, warnings: list, allow: 
     m = MISSING_RE.search(zh)
     if m:
         errors.append(f"{where}: zh still contains {m.group()}")
-    words = len(EN_WORD.findall(en))
-    han = len(CJK.findall(zh))
-    if words >= 25:
-        ratio = han / words
-        if ratio < 0.9:
-            warnings.append(f"{where}: translation looks short ({han} 汉字 for {words} English words) - something omitted?")
-        elif ratio > 3.2:
-            warnings.append(f"{where}: translation looks long ({han} 汉字 for {words} English words) - padded?")
+    if source_lang == "en":
+        words = len(EN_WORD.findall(en))
+        han = len(CJK.findall(zh))
+        if words >= 25:
+            ratio = han / words
+            if ratio < 0.9:
+                warnings.append(f"{where}: translation looks short ({han} 汉字 for {words} English words) - something omitted?")
+            elif ratio > 3.2:
+                warnings.append(f"{where}: translation looks long ({han} 汉字 for {words} English words) - padded?")
     if re.search(r"(?:\b[A-Za-z]{2,}\b[ ,;]+){9,}", zh):
         warnings.append(f"{where}: zh contains a long untranslated English run")
     stray = residue_words(zh, allow)
@@ -515,11 +551,12 @@ def check_zh(zh: str, en: str, where: str, errors: list, warnings: list, allow: 
         warnings.append(f"{where}: zh keeps English words untranslated ({', '.join(stray[:8])}) - {RESIDUE_FIX}")
     miss_nums = missing_numbers(en, zh)
     if miss_nums:
-        warnings.append(f"{where}: translation misses number(s) from English ({', '.join(miss_nums[:8])}) - keep all values and percentages")
-    en_hedges = find_en_hedges(en)
-    if en_hedges and not HEDGE_ZH.search(zh):
-        uniq_h = sorted({h.lower() for h in en_hedges})
-        warnings.append(f"{where}: English uses hedging ({', '.join(uniq_h[:5])}) but zh has no hedging expression - preserve the author's certainty")
+        warnings.append(f"{where}: translation misses number(s) from source ({', '.join(miss_nums[:8])}) - keep all values and percentages")
+    if source_lang == "en":
+        en_hedges = find_en_hedges(en)
+        if en_hedges and not HEDGE_ZH.search(zh):
+            uniq_h = sorted({h.lower() for h in en_hedges})
+            warnings.append(f"{where}: English uses hedging ({', '.join(uniq_h[:5])}) but zh has no hedging expression - preserve the author's certainty")
 
 
 def glyph_fix(marker: str) -> str:
@@ -744,8 +781,11 @@ def format_stats(stats: dict, colors: list[str]) -> str:
     n_gap = stats.get("gap_count", 0)
     gap_pct = (n_gap / n_paras) if n_paras else 0.0
     col_str = ",".join(f"{c}:{stats.get('colors', {}).get(c, 0)}" for c in colors)
-    med = stats.get("zh_ratio_median", 0.0)
-    return f"stats: paras={n_paras} gap={gap_pct:.1%} ({n_gap}/{n_paras}) colors={col_str} zh_ratio_median={med:.2f}"
+    med = stats.get("zh_ratio_median")
+    med_str = f"{med:.2f}" if isinstance(med, (int, float)) else "n/a"
+    lang = stats.get("lang", "en")
+    return (f"stats: paras={n_paras} gap={gap_pct:.1%} ({n_gap}/{n_paras}) "
+            f"colors={col_str} zh_ratio_median={med_str} lang={lang}")
 
 
 def build(work: Path, out: Path | None, allow_partial: bool, sections_spec: str | None, check_only: bool,
@@ -764,6 +804,8 @@ def build(work: Path, out: Path | None, allow_partial: bool, sections_spec: str 
             f"meta.json: profile must be one of {', '.join(profiles['profiles'])} (got {prof_key!r})")
         prof_key = prof_key if prof_key in profiles["profiles"] else "argument"
     prof = profiles["profiles"][prof_key]
+    source_lang = detect_source_lang(src, meta)
+    need_entry = ("para",) if source_lang == "zh" else ("para", "keywords", "figure", "table")
 
     all_sections = src["sections"]
     full = {s["id"]: s for s in all_sections}
@@ -794,10 +836,11 @@ def build(work: Path, out: Path | None, allow_partial: bool, sections_spec: str 
     n_gap = 0
     zh_ratios: list[float] = []
     para_note_len: dict[str, int] = {}
-    glossary_checks = _prepare_glossary_checks(meta.get("glossary", []) or [])
+    glossary_checks = [] if source_lang == "zh" else _prepare_glossary_checks(meta.get("glossary", []) or [])
     seen_craft = Counter()
     body_parts, nav = [], []
     first_l1 = None
+    has_zh_content = False
 
     for sec in sections:
         sid = sec["id"]
@@ -810,7 +853,7 @@ def build(work: Path, out: Path | None, allow_partial: bool, sections_spec: str 
         level = sec.get("level", 1)
         title = sec.get("title", "")
         title_zh = ann.get("title_zh", "")
-        if level != 1 and not title_zh and not allow_partial:
+        if level != 1 and not title_zh and not allow_partial and source_lang != "zh":
             warnings.append(f"annot/{sid}.json: title_zh missing")
         if level in (1, 2):
             m = SEC_NUM.match(title)
@@ -841,7 +884,7 @@ def build(work: Path, out: Path | None, allow_partial: bool, sections_spec: str 
             kind = it["kind"]
             a = ann_items.get(iid)
             where = f"{sid}/{iid}"
-            if a is None and kind in ("para", "keywords", "figure", "table") and not allow_partial:
+            if a is None and kind in need_entry and not allow_partial:
                 errors.append(f"{where}: no annotation entry in annot/{sid}.json")
             a = a or {}
             note = a.get("note")
@@ -874,12 +917,13 @@ def build(work: Path, out: Path | None, allow_partial: bool, sections_spec: str 
                     runin = ""
                 left = f'<p class="{en_cls}">{render_en(text, spans, tips, len(runin))}</p>'
                 if a:
-                    check_zh(a.get("zh", ""), text, where, errors, warnings, allow)
+                    check_zh(a.get("zh", ""), text, where, errors, warnings, allow, source_lang=source_lang)
                     if kind == "para":
                         zh_text = a.get("zh", "") or ""
-                        en_words = len(EN_WORD.findall(text))
-                        if en_words > 0 and zh_text.strip():
-                            zh_ratios.append(len(CJK.findall(zh_text)) / en_words)
+                        if source_lang == "en":
+                            en_words = len(EN_WORD.findall(text))
+                            if en_words > 0 and zh_text.strip():
+                                zh_ratios.append(len(CJK.findall(zh_text)) / en_words)
                         if zh_text.strip() and glossary_checks:
                             zh_ns = zh_text.replace(" ", "")
                             for gchk in glossary_checks:
@@ -887,6 +931,7 @@ def build(work: Path, out: Path | None, allow_partial: bool, sections_spec: str 
                                     if not any(opt in zh_ns for opt in gchk["zh_opts"]):
                                         gchk["misses"].append(iid)
                 if a.get("zh"):
+                    has_zh_content = True
                     left += f'\n<hr class="split"><p class="zh">{esc(a["zh"])}</p>'
                 if kind == "para" and a and not allow_partial or (kind == "para" and note is not None):
                     check_note(note, where, stages, errors, warnings, valid_ids=item_ids)
@@ -923,8 +968,10 @@ def build(work: Path, out: Path | None, allow_partial: bool, sections_spec: str 
                 else:
                     media = img_html
                 zh = a.get("zh", "")
-                if a and not zh:
+                if a and not zh and source_lang != "zh":
                     errors.append(f"{where}: caption translation (zh) missing")
+                if zh:
+                    has_zh_content = True
                 caption = (f'<figcaption><p class="cap-en">{cap_html}</p>'
                            + (f'<hr class="split"><p class="zh">{esc(zh)}</p>' if zh else "") + "</figcaption>")
                 # tables are captioned above (IEEE/APA convention), figures below
@@ -942,6 +989,7 @@ def build(work: Path, out: Path | None, allow_partial: bool, sections_spec: str 
                     tex = latex + (f" \\tag{{{num}}}" if num and "\\tag" not in latex else "")
                     left = f'<div class="eq" data-latex="{esc(tex)}"><span class="raw">{esc(tex)}</span></div>'
                 if a.get("zh"):
+                    has_zh_content = True
                     left += f'<p class="zh">{esc(a["zh"])}</p>'
                 card_color = "purple"
             else:
@@ -1006,7 +1054,7 @@ def build(work: Path, out: Path | None, allow_partial: bool, sections_spec: str 
             warnings.append(f"{no_hl}/{n_paras} paragraphs have no highlight")
         if n_paras and n_gap / n_paras < 0.20:
             warnings.append(f"only {n_gap}/{n_paras} ({n_gap / n_paras:.0%}) paragraphs have a gap note (< 20%) - check for unexamined weaknesses")
-        batches = plan_batches(src, work / "annot")
+        batches = plan_batches(src, work / "annot", source_lang=source_lang)
         batch_avgs = []
         for b in batches:
             lens = [para_note_len[c["id"]] for u in b["units"] for c in u["cells"]
@@ -1039,7 +1087,8 @@ def build(work: Path, out: Path | None, allow_partial: bool, sections_spec: str 
             gap_count=n_gap,
             gap_ratio=(n_gap / n_paras) if n_paras else 0.0,
             colors={c: color_use[c] for c in colors},
-            zh_ratio_median=statistics.median(zh_ratios) if zh_ratios else 0.0,
+            zh_ratio_median=(statistics.median(zh_ratios) if zh_ratios else 0.0) if source_lang == "en" else None,
+            lang=source_lang,
             color_order=list(colors),
         )
 
@@ -1175,16 +1224,33 @@ def build(work: Path, out: Path | None, allow_partial: bool, sections_spec: str 
                 )
     widget_js = "\n".join(widget_js_parts)
 
+    lang_cls = "lang-" + (re.sub(r"[^a-z0-9_-]", "", source_lang) or "en")
+    body_classes = [lang_cls]
+    if source_lang == "zh":
+        body_classes.append("no-zh")
+        if has_zh_content:
+            zh_toggle = '<button type="button" data-view="zh" data-pref-key="zh_rewrite" aria-pressed="false">白话改写</button>'
+            col1_head = "原文 · 改写"
+        else:
+            zh_toggle = ""
+            col1_head = "原文"
+    else:
+        zh_toggle = '<button type="button" data-view="zh" aria-pressed="true">中文译文</button>'
+        col1_head = "原文 · 译文"
+
     body_html = "\n".join(body_parts)
     has_math = any(x in body_html + overview_html for x in ('data-latex="', "\\(", "\\["))
     katex_css, katex_js = katex_assets(has_math, cdn, warnings)
     tpl = (ASSETS / "template.html").read_text(encoding="utf-8")
     page = (tpl.replace("%%DOC_TITLE%%", esc((meta.get("title_zh") or title_en)[:80]) + " · 批注精读")
+            .replace("%%BODY_CLASS%%", " ".join(body_classes))
             .replace("%%KICKER%%", " ".join(kicker))
             .replace("%%TITLE_EN%%", esc(title_en))
             .replace("%%TITLE_ZH%%", f'<div class="title-zh">{esc(meta["title_zh"])}</div>' if meta.get("title_zh") else "")
             .replace("%%BYLINE%%", byline)
             .replace("%%LEGEND%%", legend)
+            .replace("%%ZH_TOGGLE%%", zh_toggle)
+            .replace("%%COL1_HEAD%%", col1_head)
             .replace("%%STAGE_OPTIONS%%", stage_options)
             .replace("%%SECNAV%%", "".join(nav))
             .replace("%%WIDGET_NAV%%", widget_nav)
@@ -1230,9 +1296,22 @@ def _quote(s) -> str:
     return f'"{s}"' if (" " in s or not s) else s
 
 
-def item_done(it: dict, a: dict) -> bool:
+# Equivalent English word counts for batch sizing (BATCH_WORDS = 1800):
+# - Chinese: 1 English word ≈ 1.6 Hanzi (midpoint of translation.md's 1.2–2.2 range,
+#   matching 1.2–1.7 zh/en medians across the 11 English reference papers).
+# - Korean: 1 English word ≈ 2.2 Hangul syllables (calibrated on real Korean paper
+#   2021-Yoo-RealTimeAGNSS-GPGPU-JPNT: median 1.37 Hangul syllables per Hanzi × 1.6 ≈ 2.2).
+CJK_PER_EN_WORD = 1.6
+KO_PER_EN_WORD = 2.2
+
+
+def item_done(it: dict, a: dict, source_lang: str = "en") -> bool:
     if it["kind"] == "equation":
         return bool(a.get("latex") or it.get("latex"))
+    if source_lang == "zh":
+        if it["kind"] == "para":
+            return bool(a.get("note"))
+        return True
     ok = bool(a.get("zh"))
     if it["kind"] == "para":
         ok = ok and bool(a.get("note"))
@@ -1240,14 +1319,28 @@ def item_done(it: dict, a: dict) -> bool:
 
 
 def item_words(it: dict) -> int:
-    return len(EN_WORD.findall(it.get("text", "") or it.get("caption", "") or it.get("raw", "")))
+    text = it.get("text", "") or it.get("caption", "") or it.get("raw", "")
+    en = len(EN_WORD.findall(text))
+    zh = len(CJK.findall(text))
+    ko = len(HANGUL.findall(text))
+    return round(en + zh / CJK_PER_EN_WORD + ko / KO_PER_EN_WORD)
 
 
-def plan_batches(src: dict, annot: Path) -> list:
+def plan_batches(src: dict, annot: Path, source_lang: str | None = None) -> list:
     """Split the paper into annotation batches, each with a spec usable with --dump / --sections.
 
     A unit is a whole section, or - when one section alone is over the limits - a run of its items.
     Consecutive whole sections are packed greedily into one batch; a run of items is a batch on its own."""
+    if source_lang is None:
+        meta_p = annot / "meta.json"
+        meta = {}
+        if meta_p.exists():
+            try:
+                meta = json.loads(meta_p.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                meta = {}
+        source_lang = detect_source_lang(src, meta)
+    need_kinds = ("para",) if source_lang == "zh" else NEED
     order = [s["id"] for s in src["sections"]]
     units = []
     for sec in src["sections"]:
@@ -1260,7 +1353,7 @@ def plan_batches(src: dict, annot: Path) -> list:
                 continue
             a = ann.get(it.get("id"), {}) or {}
             cells.append(dict(id=it.get("id", ""), kind=it["kind"], words=item_words(it),
-                              weight=0.5 if it["kind"] == "equation" else 1, done=item_done(it, a)))
+                              weight=0.5 if it["kind"] == "equation" else 1, done=item_done(it, a, source_lang)))
         base = dict(sid=sid, level=sec.get("level", 1), title=sec.get("title", ""))
         tot_w, tot_i = sum(c["words"] for c in cells), sum(c["weight"] for c in cells)
         if (tot_w <= BATCH_WORDS and tot_i <= BATCH_ITEMS) or len(cells) < 2:
@@ -1277,7 +1370,7 @@ def plan_batches(src: dict, annot: Path) -> list:
         units.append(dict(base, cells=chunk, start=chunk[0]["id"], end=chunk[-1]["id"], whole=False))
 
     for u in units:
-        need = [c for c in u["cells"] if c["kind"] in NEED]
+        need = [c for c in u["cells"] if c["kind"] in need_kinds]
         eqs = [c for c in u["cells"] if c["kind"] == "equation"]
         u.update(need=len(need), done=sum(c["done"] for c in need), eqs=len(eqs),
                  eq_todo=sum(not c["done"] for c in eqs), words=sum(c["words"] for c in u["cells"]),
@@ -1310,7 +1403,9 @@ def status(work: Path, script: str = "build_html.py") -> int:
     annot = work / "annot"
     meta_p = annot / "meta.json"
     meta = json.loads(meta_p.read_text(encoding="utf-8")) if meta_p.exists() else {}
-    batches = plan_batches(src, annot)
+    source_lang = detect_source_lang(src, meta)
+    lang_origin = "meta.json" if str(meta.get("source_lang") or "").strip() else "auto"
+    batches = plan_batches(src, annot, source_lang=source_lang)
     total_items = sum(b["need"] for b in batches)
     total_done = sum(b["done"] for b in batches)
 
@@ -1319,6 +1414,7 @@ def status(work: Path, script: str = "build_html.py") -> int:
     no_latex = sum(b["eq_todo"] for b in batches)
 
     print(f"paper: {src.get('meta', {}).get('title', '')}")
+    print(f"source_lang: {source_lang} ({lang_origin})")
     print(f"proofread: {'yes' if src.get('proofread') else 'NO'}   ⟨?⟩ left: {sum(glyphs.values())}"
           f"   equations without latex: {no_latex}")
     print(f"meta.json: {'profile=' + str(meta.get('profile')) if meta else 'MISSING'}"
@@ -1378,7 +1474,7 @@ def _first_sentence(text: str, max_words: int = 25) -> str:
     if not clean:
         return ""
     sent = clean
-    for m in re.finditer(r"[.!?](?:\s+|$)", clean):
+    for m in re.finditer(r"[。！？]|[.!?](?:\s+|$)", clean):
         end = m.start() + 1
         prefix = clean[:end]
         if clean[m.start()] == "." and _ABBREV_END.search(prefix):
@@ -1388,6 +1484,9 @@ def _first_sentence(text: str, max_words: int = 25) -> str:
     words = sent.split()
     if len(words) > max_words:
         return " ".join(words[:max_words]) + "…"
+    max_cjk = max_words * 2
+    if len(sent) > max_cjk and (len(CJK.findall(sent)) + len(HANGUL.findall(sent))) >= max_cjk:
+        return sent[:max_cjk].rstrip() + "…"
     return sent
 
 

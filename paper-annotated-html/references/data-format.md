@@ -51,6 +51,7 @@
 ```json
 {
   "profile": "design",
+  "source_lang": "en",
   "title_zh": "论文标题的中文译名",
   "course": "课程名 · 第 N 周",
   "authors": "可选，覆盖 source.json 的值",
@@ -76,6 +77,7 @@
 ```
 
 - `profile`：`argument` / `empirical` / `design` / `theory`，见 `dimensions.md`。决定图例文字和骨架五步的名称。
+- `source_lang`（可选）：原文语言 ISO 639-1 代码（默认 `en`，支持 `zh` 及 `ko` 等其他语言）。省略时构建脚本按正文段落去空白后的字符占比自动判断：汉字 ≥ 30% 判为 `zh`，韩文音节 ≥ 30% 判为 `ko`，其余判为 `en`。`--status` 与构建输出均会打印最终采用的语言。
 - `course` 为空时页头只显示体裁徽章。
 - `glossary`：红色高亮的短语如果包含某个 term 或 alias（整词匹配，不区分大小写），鼠标悬停会显示 `zh + def`。术语表也会出现在总览末尾。
 - `refs` 可以写条目 id（`S3.P2`、`F4`、`TI`）或节 id（`S5`），会渲染成可点击跳转的链接。写错 id 会报错。
@@ -117,13 +119,19 @@
 
 ### 各类条目
 
-| kind | 必填 | 可选 |
-|---|---|---|
-| para | `hl`、`zh`、`note`（func、role、stage，craft 与 gap 至少一项） | — |
-| keywords | `zh` | `hl` |
-| figure | `zh`（图注译文） | `note`（关键结果图建议写） |
-| table | `zh`（表题译文） | `table`（把表格转写成 HTML 表，原截图折叠在下方）、`note` |
-| equation | — | `latex`（强烈建议）、`zh`（公式含义） |
+| kind | 必填（`en` / 其他非中文） | 必填（`zh` 中文原文） | 可选 |
+|---|---|---|---|
+| para | `hl`、`zh`、`note`（func、role、stage，craft 与 gap 至少一项） | `hl`、`note` | `zh`（中文原文下视作白话改写，默认收起） |
+| keywords | `zh` | — | `hl`、`zh` |
+| figure | `zh`（图注译文） | — | `note`（关键结果图建议写）、`zh` |
+| table | `zh`（表题译文） | — | `table`（把表格转写成 HTML 表，原截图折叠在下方）、`note`、`zh` |
+| equation | — | — | `latex`（强烈建议）、`zh`（公式含义） |
+
+各原文语言对应的译文检查项：
+
+- `en`（英文）：启用全部检查（`zh` 必填、译文长度比、英文残留、译文漏数字、限定语气、术语译法一致）。
+- `zh`（中文）：`zh` 不再必填，不做译文检查（关闭译文长度比、英文残留、译文漏数字、限定语气与术语译法一致）；若条目已有 `zh` 则照常渲染，页头开关改为“白话改写”且默认收起，左栏原文改用中文衬线字体。
+- 其他非英文语言（如 `ko`）：`zh` 仍必填，保留英文残留、译文漏数字与术语译法一致检查；自动关闭仅适用于英文的译文长度比与限定语气检查。
 
 - `hl` 每项是 `[短语, 颜色]`。短语必须**从 `source.json` 的 `text` 中逐字复制**；构建时先精确匹配，再在忽略空白差异和弯直引号差异后匹配；同一短语出现多次时，取第一个不与已有高亮重叠的位置。
 - 颜色只能是 `yellow`、`red`、`blue`、`green`、`purple`。
@@ -197,4 +205,4 @@ python scripts/organize_papers.py LIBRARY --clean-pages             # 清理已�
 - 图解文件中包含 `http://` / `https://` 外链（SVG 命名空间除外）、同一 `after` 挂靠 3 个及以上图解，或不同图解间存在 DOM `id` 冲突；
 - 公式没有写 LaTeX。
 
-每次校验或构建结束时，脚本还会输出一行 `stats:` 统计摘要（段落数、gap 比例、五色分布与译文长度比中位数）。
+每次校验或构建结束时，脚本还会输出一行 `stats:` 统计摘要：`stats: paras=<N> gap=<比例> (<带gap段数>/<N>) colors=yellow:...,red:...,blue:...,green:...,purple:... zh_ratio_median=<数值或n/a> lang=<语言代码>`（非英文原文不计算译文长度比，输出 `zh_ratio_median=n/a`，`evals/grade_metrics.py` 自动跳过长度比校验并在结果中注明跳过原因）。
