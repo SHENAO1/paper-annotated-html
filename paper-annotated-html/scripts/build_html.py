@@ -283,6 +283,11 @@ ZH_NUMBERED = re.compile(r"^\s*(?:[一二三四五六七八九十]+[、.．]|第
 
 FW_TRANS = str.maketrans("０１２３４５６７８９．％－−–—", "0123456789.%----")
 THOUSAND_RE = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
+BRACKET_CITE_RE = re.compile(r"\[[1-9]\d*(?:\s*(?:,|[-–—])\s*(?:§\s*)?[1-9]\d*(?:\.\d+)?)*\]")
+ZH_BRACKET_RANGE_RE = re.compile(r"\[([1-9]\d*)\]\s*-\s*\[([1-9]\d*)\]|\[([1-9]\d*)\s*-\s*([1-9]\d*)\]")
+LEADING_ZERO_INT_RE = re.compile(r"^0\d+$")
+MATH_SYM_RE = re.compile(r"[∂∑∏∫√∇∞∀∃∈∉⊂⊆∪∩≈≠≤≥≪≫∼∝±×÷·¯ˆ˙˜α-ωΑ-Ωϑφψ]")
+GARBLE_NUM_PREFIX_RE = re.compile(r"[A-Za-zα-ωΑ-Ω∂∑∏∫√][-=+]{1,2}$")
 EN_NUM_RE = re.compile(
     r"(?<![A-Za-z0-9_.])"
     r"(?:\d+(?:\.\d+)?(?:[eE][+-]?\d+|\s*[×xX]\s*10\^?\{?[+-]?\d+\}?)|(?:\d+(?:\.\d+)?|\.\d+))%?"
@@ -293,6 +298,17 @@ CN_NUM_RE = re.compile(r"[零〇一二两兩三四五六七八九十百千]+(?:�
 CN_PERCENT_RE = re.compile(r"百分之([零〇一二两兩三四五六七八九十百千点]+)")
 ZH_SCI_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(?:\\times|×|x)\s*10\^\{?([+-]?\d+)\}?")
 
+_IRREG_PP = (
+    "written|shown|seen|found|chosen|taken|given|made|set|built|done|drawn|known|kept|put|read|run|"
+    "sent|split|thought|understood|broken|driven|grown|held|led|left|lost|meant|met|paid|proven|"
+    "risen|said|sold|spent|told|won|worn|rewritten|overcome|undergone|withdrawn"
+)
+NON_HEDGE_MODAL_RE = re.compile(
+    rf"\bwe\s+may\b|\bas\s+may\s+be\b|"
+    rf"\b(?:may|could)(?:\s*,\s*[^,]{{1,24}},\s*|\s+(?:(?:also|then|not|only|easily|directly|further|simply|conveniently|readily|even|still|now)\s+)*)"
+    rf"be\s+(?:[a-z]+ly\s+)?(?:[a-z]+ed|{_IRREG_PP})\b",
+    re.I,
+)
 HEDGE_EN_CS = re.compile(r"\bmay\b")
 HEDGE_EN_CI = re.compile(
     r"\b(?:might|could|suggests?|suggested|suggesting|appears?\s+to|appeared\s+to|"
@@ -300,9 +316,7 @@ HEDGE_EN_CI = re.compile(
     re.I,
 )
 HEDGE_ZH = re.compile(
-    r"可能|或许|也许|表明|显示|提示|暗示|似乎|看来|显得|好像|初步|早期|大概|大约|大致|"
-    r"倾向|有望|未必|不一定|潜在|推测|预计|往往|通常|有时|容易|较易|易于|可达|"
-    r"可视为|可表示|可写作|可定义|可看作|可被|可用于|可用来|建议|推荐|提出|设想"
+    r"可能|或许|也许|似乎|看来|显得|好像|初步|大概|大致|未必|不一定|有望|推测|预计|倾向|潜在|表明|提示|暗示"
 )
 
 CLICHE_PHRASES = (
@@ -374,15 +388,29 @@ def _canonical_num(tok: str) -> str:
     return s
 
 
+def find_en_hedges(en: str) -> list[str]:
+    """Return English epistemic hedging words, excluding procedural 'we may' and 'may/could be <past participle>'."""
+    cleaned = NON_HEDGE_MODAL_RE.sub(" ", en)
+    return HEDGE_EN_CS.findall(cleaned) + HEDGE_EN_CI.findall(cleaned)
+
+
 def missing_numbers(en: str, zh: str) -> list[str]:
     """Return numeric tokens present in ``en`` that cannot be found in ``zh`` after normalisation."""
-    en_norm = _norm_num_text(en)
-    zh_norm = _norm_num_text(zh)
+    math_syms = MATH_SYM_RE.findall(en)
+    if len(math_syms) >= 8 and len(math_syms) / max(1, len(en)) >= 0.04:
+        return []
+    en_norm = BRACKET_CITE_RE.sub(" ", _norm_num_text(en))
+    zh_norm = _norm_num_text(zh).replace(r"\%", "%")
     zh_nums: set[str] = set()
     for m in re.finditer(r"(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?%?", zh_norm):
         tok = _canonical_num(m.group(0))
         zh_nums.add(tok)
         zh_nums.add(tok.rstrip("%"))
+    for m in ZH_BRACKET_RANGE_RE.finditer(zh_norm):
+        a, b = int(m.group(1) or m.group(3)), int(m.group(2) or m.group(4))
+        if a < b and b - a <= 50:
+            for k in range(a, b + 1):
+                zh_nums.add(str(k))
     for m in ZH_SCI_RE.finditer(zh_norm):
         zh_nums.add(f"{m.group(1)}e{int(m.group(2))}")
         zh_nums.add(m.group(1))
@@ -401,6 +429,11 @@ def missing_numbers(en: str, zh: str) -> list[str]:
     seen: set[str] = set()
     for m in EN_NUM_RE.finditer(en_norm):
         raw = m.group(0)
+        if LEADING_ZERO_INT_RE.match(raw):
+            continue
+        prefix = en_norm[max(0, m.start() - 4):m.start()]
+        if GARBLE_NUM_PREFIX_RE.search(prefix):
+            continue
         cn = _canonical_num(raw)
         if cn in zh_nums:
             continue
@@ -481,7 +514,7 @@ def check_zh(zh: str, en: str, where: str, errors: list, warnings: list, allow: 
     miss_nums = missing_numbers(en, zh)
     if miss_nums:
         warnings.append(f"{where}: translation misses number(s) from English ({', '.join(miss_nums[:8])}) - keep all values and percentages")
-    en_hedges = HEDGE_EN_CS.findall(en) + HEDGE_EN_CI.findall(en)
+    en_hedges = find_en_hedges(en)
     if en_hedges and not HEDGE_ZH.search(zh):
         uniq_h = sorted({h.lower() for h in en_hedges})
         warnings.append(f"{where}: English uses hedging ({', '.join(uniq_h[:5])}) but zh has no hedging expression - preserve the author's certainty")
