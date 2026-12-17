@@ -2,7 +2,7 @@
 """Install the paper-annotated-html skill into the skill folders of AI agents.
 
     python install.py                      install into every supported agent found on this machine
-    python install.py --agent codex        only these agents (repeatable): claude, codex, workbuddy
+    python install.py --agent codex        only these agents (repeatable): agents, claude, codex, workbuddy
     python install.py --dest DIR           any other agent: DIR is its skills folder
     python install.py --copy               copy instead of link (for agents that do not follow links)
     python install.py --uninstall          remove what this script installed
@@ -34,6 +34,7 @@ def agent_dirs() -> dict[str, tuple[Path, Path]]:
     home = Path.home()
     codex_home = Path(os.environ.get("CODEX_HOME") or home / ".codex")
     return {
+        "agents": (home / ".agents", home / ".agents" / "skills"),
         "claude": (home / ".claude", home / ".claude" / "skills"),
         "codex": (codex_home, codex_home / "skills"),
         "workbuddy": (home / ".workbuddy", home / ".workbuddy" / "skills"),
@@ -165,7 +166,7 @@ def main():
     if not targets:
         targets = [(n, skills) for n, (home, skills) in agents.items() if home.is_dir()]
         if not targets:
-            sys.exit("没找到 Claude Code、Codex 或 WorkBuddy。用 --dest 指定其他 Agent 的技能目录。")
+            sys.exit("没找到通用 ~/.agents、Claude Code、Codex 或 WorkBuddy 目录。用 --dest 指定其他 Agent 的技能目录。")
 
     if a.dry_run:
         print("（--dry-run：只打印，不改动）")

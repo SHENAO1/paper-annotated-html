@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>%%DOC_TITLE%%</title>
+<style>
+:root {
+  --navy: #16233f;
+  --navy-2: #22355c;
+  --paper: #f8f4ea;
+  --paper-2: #fffdf7;
+  --ink: #26241f;
+  --ink-2: #5b5547;
+  --rule: #ddd4c2;
+  --zh-bg: #f0ece2;
+  --zh-line: #b8a98a;
+
+  --yellow: #d9a400;  --yellow-bg: #fff4c2;
+  --blue:   #2f6fb5;  --blue-bg:   #dcebfb;
+  --purple: #7a4fb0;  --purple-bg: #ece3f8;
+  --green:  #3c8a4a;  --green-bg:  #dcefd9;
+  --strong: #2f7d4a;
+  --weak:   #b5482f;
+
+  --serif-en: Georgia, "Times New Roman", "Liberation Serif", serif;
+  --serif-zh: "Source Han Serif SC", "Noto Serif SC", "Songti SC", "SimSun", serif;
+  --sans: "IBM Plex Sans", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font-family: var(--sans); line-height: 1.6; -webkit-text-size-adjust: 100%; }
+a { color: inherit; }
+
+/* ---------- header ---------- */
+.topbar { background: var(--navy); color: #eef1f7; padding: 26px 32px 22px; }
+.topbar .inner { max-width: 1220px; margin: 0 auto; display: flex; gap: 24px; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; }
+.topbar .kicker { font-size: 12px; letter-spacing: .08em; color: #9fb0d0; margin-bottom: 6px; }
+.topbar h1 { font-family: var(--serif-zh); font-weight: 600; font-size: clamp(22px, 2.5vw, 30px); line-height: 1.25; margin: 0; }
+.stats { display: flex; gap: 10px; flex-wrap: wrap; }
+.stat { background: rgba(255,255,255,.07); border: 1px solid #3c5078; border-radius: 6px; padding: 8px 14px; min-width: 96px; }
+.stat .num { font-size: 20px; font-weight: 700; line-height: 1.15; color: #fff; }
+.stat .lbl { font-size: 12px; color: #b7c5df; margin-top: 2px; }
+
+/* ---------- toolbar ---------- */
+.toolbar { position: sticky; top: 0; z-index: 20; background: var(--navy-2); box-shadow: 0 1px 0 rgba(0,0,0,.15); }
+.toolbar .inner { max-width: 1220px; margin: 0 auto; padding: 11px 32px; display: flex; gap: 14px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.filters { display: flex; gap: 6px; flex-wrap: wrap; }
+.filters button {
+  font: 500 13px/1 var(--sans); color: #dce4f4; background: transparent; border: 1px solid #495f89;
+  border-radius: 999px; padding: 7px 13px; cursor: pointer; transition: background .15s, color .15s, border-color .15s;
+}
+.filters button:hover { border-color: #93a7ce; color: #fff; }
+.filters button[aria-pressed="true"] { background: var(--paper); color: var(--navy); border-color: var(--paper); font-weight: 600; }
+.filters button:focus-visible, .search-wrap input:focus-visible, .btn:focus-visible, summary:focus-visible {
+  outline: 2px solid #ffd54a; outline-offset: 2px;
+}
+.search-wrap { flex: 1 1 260px; max-width: 380px; }
+.search-wrap input {
+  width: 100%; font: 400 13.5px/1.4 var(--sans); color: #eef1f7; background: rgba(255,255,255,.1);
+  border: 1px solid #4b618b; border-radius: 999px; padding: 7px 14px;
+}
+.search-wrap input::placeholder { color: #a7b7d5; }
+
+/* ---------- main layout ---------- */
+main { max-width: 1220px; margin: 0 auto; padding: 24px 32px 64px; }
+.sec-bar { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 14px 0 18px; padding-bottom: 8px; border-bottom: 2px solid var(--navy); }
+.sec-bar h2 { font-family: var(--serif-zh); font-size: 20px; color: var(--navy); margin: 0; }
+.sec-bar .count { font-size: 13px; color: var(--ink-2); }
+
+/* ---------- finished cards ---------- */
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 20px; }
+.paper-card {
+  background: var(--paper-2); border: 1px solid var(--rule); border-top: 4px solid var(--navy);
+  border-radius: 4px; padding: 18px 20px 16px; display: flex; flex-direction: column; gap: 10px;
+  box-shadow: 0 2px 6px rgba(22, 35, 63, .04);
+}
+.paper-card[data-profile="argument"]  { border-top-color: var(--yellow); }
+.paper-card[data-profile="empirical"] { border-top-color: var(--blue); }
+.paper-card[data-profile="design"]    { border-top-color: var(--purple); }
+.paper-card[data-profile="theory"]    { border-top-color: var(--green); }
+.card-badges { display: flex; gap: 7px; align-items: center; flex-wrap: wrap; font-size: 12px; }
+.badge { display: inline-flex; align-items: center; border-radius: 3px; padding: 2px 8px; font-weight: 500; }
+.badge.profile-argument  { background: var(--yellow-bg); color: #755800; }
+.badge.profile-empirical { background: var(--blue-bg); color: #1d4e85; }
+.badge.profile-design    { background: var(--purple-bg); color: #543182; }
+.badge.profile-theory    { background: var(--green-bg); color: #245c2f; }
+.badge.profile-other     { background: var(--zh-bg); color: var(--ink-2); }
+.badge.course { background: #eef1f7; color: var(--navy); border: 1px solid #cdd6e6; }
+.card-title-en { font-family: var(--serif-en); font-weight: 600; font-size: 17.5px; line-height: 1.35; margin: 0; color: var(--navy); overflow-wrap: anywhere; }
+.card-title-zh { font-family: var(--serif-zh); font-size: 15px; color: var(--ink-2); margin: -4px 0 0; }
+.card-meta { font-size: 12.5px; color: var(--ink-2); line-height: 1.5; }
+.thesis-box {
+  background: var(--zh-bg); border-left: 3px solid var(--yellow); padding: 10px 13px;
+  font-family: var(--serif-zh); font-size: 14px; line-height: 1.75; color: var(--ink);
+}
+.thesis-box .thesis-label { font-family: var(--sans); font-size: 11.5px; font-weight: 600; color: var(--ink-2); letter-spacing: .04em; margin-bottom: 3px; }
+details.versus-box { border: 1px solid var(--rule); border-radius: 3px; background: #fcfaf4; padding: 7px 11px; font-size: 13px; }
+details.versus-box summary { cursor: pointer; font-weight: 500; color: var(--navy); user-select: none; }
+details.versus-box .versus-body { margin-top: 9px; display: flex; flex-direction: column; gap: 8px; line-height: 1.65; }
+details.versus-box .v-item { padding-left: 10px; border-left: 3px solid var(--rule); }
+details.versus-box .v-strong { border-left-color: var(--strong); }
+details.versus-box .v-weak   { border-left-color: var(--weak); }
+details.versus-box .v-head { font-weight: 600; font-size: 12.5px; margin-bottom: 2px; }
+details.versus-box .v-strong .v-head { color: var(--strong); }
+details.versus-box .v-weak .v-head   { color: var(--weak); }
+.card-actions { margin-top: auto; padding-top: 6px; display: flex; gap: 8px; flex-wrap: wrap; }
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; text-decoration: none;
+  font-size: 13px; font-weight: 500; border-radius: 4px; padding: 7px 12px; border: 1px solid transparent;
+}
+.btn.primary { background: var(--navy); color: #fff; }
+.btn.primary:hover { background: var(--navy-2); }
+.btn.secondary { background: var(--paper); color: var(--navy); border-color: #c8bea9; }
+.btn.secondary:hover { border-color: var(--navy); background: #f2ece0; }
+
+/* ---------- pending list ---------- */
+.pending-section { margin-top: 44px; }
+.pending-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.pending-item {
+  background: var(--paper-2); border: 1px solid var(--rule); border-radius: 4px;
+  padding: 11px 16px; display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+}
+.pending-info { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
+.pending-name { font-weight: 500; font-size: 14px; color: var(--ink); overflow-wrap: anywhere; }
+.status-pill { font-size: 12px; background: var(--zh-bg); color: var(--ink-2); border: 1px solid var(--rule); border-radius: 999px; padding: 2px 10px; white-space: nowrap; }
+.empty-hint { color: var(--ink-2); font-size: 14px; padding: 18px 0; margin: 0; }
+.hidden { display: none !important; }
+
+footer { max-width: 1220px; margin: 0 auto; padding: 20px 32px 44px; font-size: 12px; color: #8d8574; border-top: 1px solid var(--rule); }
+
+@media (max-width: 720px) {
+  .topbar { padding: 20px 16px 18px; }
+  .toolbar .inner { padding: 10px 16px; }
+  .search-wrap { max-width: none; }
+  main { padding: 18px 16px 48px; }
+  .cards { grid-template-columns: 1fr; }
+  footer { padding: 18px 16px 36px; }
+}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="inner">
+    <div>
+      <div class="kicker">PAPER ANNOTATED HTML · 离线文献书架</div>
+      <h1>%%LIB_NAME%%</h1>
+    </div>
+    <div class="stats">%%STATS%%</div>
+  </div>
+</header>
+<div class="toolbar">
+  <div class="inner">
+    <div class="filters" role="group" aria-label="按体裁过滤">%%PROFILE_FILTERS%%</div>
+    <div class="search-wrap">
+      <input type="search" id="search-input" placeholder="搜索标题、作者、期刊、主张、术语或 PDF 文件名…" aria-label="搜索文献">
+    </div>
+  </div>
+</div>
+<main>
+  <section id="finished-section">
+    <div class="sec-bar">
+      <h2>已完成精读（html/）</h2>
+      <span class="count" id="finished-count">共 %%FINISHED_COUNT%% 篇</span>
+    </div>
+    <div class="cards" id="finished-cards">%%FINISHED_CARDS%%</div>
+    <p class="empty-hint hidden" id="finished-empty">没有符合当前筛选条件的已完成论文。</p>
+  </section>
+
+  <section class="pending-section" id="pending-section">
+    <div class="sec-bar">
+      <h2>待处理文献（pdf/）</h2>
+      <span class="count" id="pending-count">共 %%PENDING_COUNT%% 篇</span>
+    </div>
+    <ul class="pending-list" id="pending-list">%%PENDING_LIST%%</ul>
+    <p class="empty-hint hidden" id="pending-empty">没有符合当前搜索条件的待处理文献。</p>
+  </section>
+</main>
+<footer>由 paper-annotated-html 自动生成 · 生成时间 %%GENERATED_AT%% · 纯离线可用，原文版权归原作者与出版方所有。</footer>
+<script>
+(function () {
+  var activeProfile = 'all';
+  var filterButtons = Array.prototype.slice.call(document.querySelectorAll('.filters button'));
+  var searchInput = document.getElementById('search-input');
+  var cards = Array.prototype.slice.call(document.querySelectorAll('#finished-cards .paper-card'));
+  var pendingItems = Array.prototype.slice.call(document.querySelectorAll('#pending-list .pending-item'));
+  var finishedCountEl = document.getElementById('finished-count');
+  var pendingCountEl = document.getElementById('pending-count');
+  var finishedEmpty = document.getElementById('finished-empty');
+  var pendingEmpty = document.getElementById('pending-empty');
+
+  function applyFilter() {
+    var query = (searchInput.value || '').trim().toLowerCase();
+    var shownCards = 0;
+    cards.forEach(function (card) {
+      var profOk = activeProfile === 'all' || card.dataset.profile === activeProfile;
+      var textOk = !query || (card.dataset.search || '').indexOf(query) !== -1;
+      var show = profOk && textOk;
+      card.classList.toggle('hidden', !show);
+      if (show) shownCards += 1;
+    });
+    finishedCountEl.textContent = (activeProfile === 'all' && !query)
+      ? ('共 ' + cards.length + ' 篇')
+      : ('显示 ' + shownCards + ' / ' + cards.length + ' 篇');
+    finishedEmpty.classList.toggle('hidden', cards.length === 0 || shownCards > 0);
+
+    var shownPending = 0;
+    pendingItems.forEach(function (item) {
+      var show = !query || (item.dataset.search || '').indexOf(query) !== -1;
+      item.classList.toggle('hidden', !show);
+      if (show) shownPending += 1;
+    });
+    pendingCountEl.textContent = !query
+      ? ('共 ' + pendingItems.length + ' 篇')
+      : ('显示 ' + shownPending + ' / ' + pendingItems.length + ' 篇');
+    pendingEmpty.classList.toggle('hidden', pendingItems.length === 0 || shownPending > 0);
+  }
+
+  filterButtons.forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      activeProfile = btn.dataset.profile || 'all';
+      filterButtons.forEach(function (b) {
+        b.setAttribute('aria-pressed', b === btn ? 'true' : 'false');
+      });
+      applyFilter();
+    });
+  });
+
+  if (searchInput) {
+    searchInput.addEventListener('input', applyFilter);
+  }
+})();
+</script>
+</body>
+</html>

@@ -1,4 +1,4 @@
-"""Smoke tests: every script runs end to end on a synthetic paper (no copyrighted text).
+"""Smoke and unit tests: every script runs end to end on synthetic papers (no copyrighted text).
 
     python -m unittest discover -s tests -v
 """
@@ -13,10 +13,15 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS = ROOT / "paper-annotated-html" / "scripts"
 FIXTURE = Path(__file__).resolve().parent / "fixture" / "sample_work"
+
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
+import _common  # noqa: E402
 
 try:
     import fitz  # noqa: F401
@@ -25,12 +30,32 @@ except ImportError:
     HAVE_FITZ = False
 
 
-def run(*args, ok=True):
+def run(*args, ok=True, input_text=None):
     env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
-    r = subprocess.run([sys.executable, *map(str, args)], capture_output=True, text=True, encoding="utf-8", env=env)
+    r = subprocess.run(
+        [sys.executable, *map(str, args)],
+        input=input_text,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env=env,
+    )
     if ok and r.returncode != 0:
         raise AssertionError(f"{args} exited {r.returncode}\n{r.stdout}\n{r.stderr}")
     return r
+
+
+def make_synthetic_pdf(path: Path, title: str = "A Generated Test Paper") -> None:
+    import fitz
+    doc = fitz.open()
+    for n in range(2):
+        page = doc.new_page()
+        page.insert_text((72, 80), title if n == 0 else "II. METHOD", fontsize=16)
+        body = ("This page holds a few sentences of made-up body text so that the extractor "
+                "has a paragraph to find. It continues on a second line to form a block. ")
+        page.insert_textbox(fitz.Rect(72, 110, 520, 400), body * 3, fontsize=10)
+    doc.save(path)
+    doc.close()
 
 
 class Base(unittest.TestCase):
@@ -40,10 +65,11 @@ class Base(unittest.TestCase):
 
     def library_with_sample(self) -> Path:
         lib = self.tmp / "papers"
-        (lib / "todo").mkdir(parents=True)
-        (lib / "done").mkdir()
-        (lib / "todo" / "sample.pdf").write_bytes(b"%PDF-1.4 placeholder\n")
-        shutil.copytree(FIXTURE, lib / "todo" / "sample_work")
+        (lib / "pdf").mkdir(parents=True)
+        (lib / "html").mkdir()
+        (lib / ".work").mkdir()
+        (lib / "pdf" / "sample.pdf").write_bytes(b"%PDF-1.4 placeholder\n")
+        shutil.copytree(FIXTURE, lib / ".work" / "sample_work")
         return lib
 
 
@@ -54,42 +80,415 @@ class BuildTests(Base):
         self.assertIn("NEXT:", run(SCRIPTS / "build_html.py", FIXTURE, "--status").stdout)
         self.assertIn("[S1.P1]", run(SCRIPTS / "build_html.py", FIXTURE, "--dump", "S1").stdout)
 
-    def test_full_build_marks_done_and_organizer_files_it(self):
+    def test_full_build_marks_done_and_organizer_reports_it(self):
         lib = self.library_with_sample()
-        work = lib / "todo" / "sample_work"
+        work = lib / ".work" / "sample_work"
         run(SCRIPTS / "build_html.py", work)
         marker = json.loads((work / "built.json").read_text(encoding="utf-8"))
-        html = lib / "todo" / marker["html"]
+        html = lib / "html" / marker["html"]
         self.assertTrue(html.is_file())
         page = html.read_text(encoding="utf-8")
         self.assertIn("一种自适应死区控制的示例变换器", page)
         self.assertIn('id="overview"', page)
 
         out = run(SCRIPTS / "organize_papers.py", lib).stdout
+        self.assertIn("== 已完成（html/）==", out)
+        self.assertIn("sample.pdf", out)
+        self.assertIn(f"html/{marker['html']}", out)
         self.assertIn("完成 1 篇，未完成 0 篇", out)
-        done = lib / "done" / "sample"
-        for name in ("sample.pdf", "sample_work", marker["html"]):
-            self.assertTrue((done / name).exists(), name)
-        self.assertEqual(list((lib / "todo").iterdir()), [])
-        self.assertIn("没有需要移动的论文", run(SCRIPTS / "organize_papers.py", lib).stdout)
+        self.assertIn("没有需要移动的论文", out)
 
     def test_preview_is_not_done(self):
         lib = self.library_with_sample()
-        work = lib / "todo" / "sample_work"
+        work = lib / ".work" / "sample_work"
         run(SCRIPTS / "build_html.py", work)
         run(SCRIPTS / "build_html.py", work, "--allow-partial", "--sections", "S0")   # overwrites the full build
         self.assertFalse((work / "built.json").exists())
         out = run(SCRIPTS / "organize_papers.py", lib).stdout
+        self.assertIn("== 未完成（pdf/）==", out)
         self.assertIn("完成 0 篇，未完成 1 篇", out)
 
-    def test_loose_pdf_goes_to_todo(self):
+    def test_loose_pdf_goes_to_pdf_dir(self):
         lib = self.tmp / "papers"
         lib.mkdir()
         (lib / "new paper.pdf").write_bytes(b"%PDF-1.4 placeholder\n")
         out = run(SCRIPTS / "organize_papers.py", lib).stdout
-        self.assertTrue((lib / "todo" / "new paper.pdf").is_file())
+        self.assertTrue((lib / "pdf" / "new paper.pdf").is_file())
+        self.assertFalse((lib / "new paper.pdf").exists())
         self.assertIn("未开始", out)
+        self.assertIn("完成 0 篇，未完成 1 篇", out)
 
+    def test_three_zone_full_workflow_and_loose_sorting(self):
+        lib = self.tmp / "loose_lib"
+        lib.mkdir()
+        (lib / "sample.pdf").write_bytes(b"%PDF-1.4 placeholder\n")
+        (lib / "unstarted.pdf").write_bytes(b"%PDF-1.4 placeholder\n")
+        loose_work = lib / "sample_work"
+        shutil.copytree(FIXTURE, loose_work)
+
+        # Build while files are still loose at library root
+        run(SCRIPTS / "build_html.py", loose_work)
+        marker_before = json.loads((loose_work / "built.json").read_text(encoding="utf-8"))
+        html_name = marker_before["html"]
+        self.assertTrue((lib / html_name).is_file())
+
+        # Organize into pdf/, .work/, html/
+        out = run(SCRIPTS / "organize_papers.py", lib).stdout
+        self.assertTrue((lib / "pdf" / "sample.pdf").is_file())
+        self.assertTrue((lib / "pdf" / "unstarted.pdf").is_file())
+        self.assertTrue((lib / ".work" / "sample_work" / "source.json").is_file())
+        self.assertTrue((lib / "html" / html_name).is_file())
+        self.assertFalse((lib / "sample.pdf").exists())
+        self.assertFalse((lib / "unstarted.pdf").exists())
+        self.assertFalse((lib / "sample_work").exists())
+        self.assertFalse((lib / html_name).exists())
+        marker_after = json.loads((lib / ".work" / "sample_work" / "built.json").read_text(encoding="utf-8"))
+        self.assertEqual(marker_after["html"], html_name)
+        self.assertIn("完成 1 篇，未完成 1 篇", out)
+
+        # Rebuilding directly from .work/ writes automatically into html/ and updates built.json
+        (lib / ".work" / "sample_work" / "built.json").unlink()
+        (lib / "html" / html_name).unlink()
+        run(SCRIPTS / "build_html.py", lib / ".work" / "sample_work")
+        self.assertTrue((lib / "html" / html_name).is_file())
+        self.assertFalse((lib / ".work" / html_name).exists())
+        marker_rebuilt = json.loads((lib / ".work" / "sample_work" / "built.json").read_text(encoding="utf-8"))
+        self.assertEqual(marker_rebuilt["html"], html_name)
+
+    def test_same_title_html_no_overwrite(self):
+        lib = self.tmp / "same_title_lib"
+        (lib / "pdf").mkdir(parents=True)
+        (lib / "html").mkdir()
+        (lib / ".work").mkdir()
+
+        work_a = lib / ".work" / "paper_a_work"
+        work_b = lib / ".work" / "paper_b_work"
+        shutil.copytree(FIXTURE, work_a)
+        shutil.copytree(FIXTURE, work_b)
+
+        # Give each work dir a distinct PDF name and distinct Chinese title, while keeping identical English title
+        for work, pdf_name, zh_title in (
+            (work_a, "paper_a.pdf", "论文甲的独特中文标题"),
+            (work_b, "paper_b.pdf", "论文乙的独特中文标题"),
+        ):
+            (lib / "pdf" / pdf_name).write_bytes(b"%PDF-1.4 placeholder\n")
+            sp = work / "source.json"
+            src = json.loads(sp.read_text(encoding="utf-8"))
+            src["meta"]["pdf"] = pdf_name
+            sp.write_text(json.dumps(src, ensure_ascii=False, indent=1), encoding="utf-8")
+            mp = work / "annot" / "meta.json"
+            meta = json.loads(mp.read_text(encoding="utf-8"))
+            meta["title_zh"] = zh_title
+            mp.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+
+        run(SCRIPTS / "build_html.py", work_a)
+        run(SCRIPTS / "build_html.py", work_b)
+
+        name_a = json.loads((work_a / "built.json").read_text(encoding="utf-8"))["html"]
+        name_b = json.loads((work_b / "built.json").read_text(encoding="utf-8"))["html"]
+        self.assertNotEqual(name_a, name_b)
+
+        html_a = lib / "html" / name_a
+        html_b = lib / "html" / name_b
+        self.assertTrue(html_a.is_file())
+        self.assertTrue(html_b.is_file())
+        self.assertIn("论文甲的独特中文标题", html_a.read_text(encoding="utf-8"))
+        self.assertIn("论文乙的独特中文标题", html_b.read_text(encoding="utf-8"))
+
+        # Rebuilding paper B is idempotent and does not touch paper A's HTML
+        run(SCRIPTS / "build_html.py", work_b)
+        self.assertEqual(json.loads((work_b / "built.json").read_text(encoding="utf-8"))["html"], name_b)
+        self.assertIn("论文甲的独特中文标题", html_a.read_text(encoding="utf-8"))
+
+    def test_migrate_legacy_todo_and_done(self):
+        lib = self.tmp / "legacy_lib"
+        todo = lib / "todo"
+        done_sample = lib / "done" / "sample"
+        todo.mkdir(parents=True)
+        done_sample.mkdir(parents=True)
+
+        # Pending paper in legacy todo/
+        (todo / "pending.pdf").write_bytes(b"%PDF-1.4 placeholder\n")
+        pending_work = todo / "pending_work"
+        pending_work.mkdir()
+        (pending_work / "source.json").write_text(
+            json.dumps({"proofread": False, "meta": {"pdf": "pending.pdf", "title": "Pending Paper"}, "sections": []},
+                       ensure_ascii=False),
+            encoding="utf-8",
+        )
+
+        # Finished paper in legacy done/sample/
+        (done_sample / "sample.pdf").write_bytes(b"%PDF-1.4 placeholder\n")
+        done_work = done_sample / "sample_work"
+        shutil.copytree(FIXTURE, done_work)
+        run(SCRIPTS / "build_html.py", done_work)
+        html_name = json.loads((done_work / "built.json").read_text(encoding="utf-8"))["html"]
+        self.assertTrue((done_sample / html_name).is_file())
+
+        # Migrate to pdf/, html/, .work/
+        out = run(SCRIPTS / "organize_papers.py", lib, "--migrate").stdout
+        self.assertTrue((lib / "pdf" / "sample.pdf").is_file())
+        self.assertTrue((lib / "pdf" / "pending.pdf").is_file())
+        self.assertTrue((lib / ".work" / "sample_work" / "built.json").is_file())
+        self.assertTrue((lib / ".work" / "pending_work" / "source.json").is_file())
+        self.assertTrue((lib / "html" / html_name).is_file())
+        self.assertFalse((lib / "todo").exists())
+        self.assertFalse((lib / "done").exists())
+        self.assertIn("待校对", out)
+        self.assertIn("完成 1 篇，未完成 1 篇", out)
+
+    def test_bookshelf_index_generation_and_flags(self):
+        lib = self.tmp / "bookshelf_lib"
+        (lib / "pdf").mkdir(parents=True)
+        (lib / "html").mkdir()
+        (lib / ".work").mkdir()
+
+        # Finished paper with Chinese + spaces in PDF name and title
+        pdf_name = "脉冲功率 综述 (v1).pdf"
+        (lib / "pdf" / pdf_name).write_bytes(b"%PDF-1.4 placeholder\n")
+        work_done = lib / ".work" / "脉冲功率-综述-v1_work"
+        shutil.copytree(FIXTURE, work_done)
+        sp = work_done / "source.json"
+        src = json.loads(sp.read_text(encoding="utf-8"))
+        src["meta"]["pdf"] = pdf_name
+        src["meta"]["title"] = "Pulsed Power 综述 Review"
+        sp.write_text(json.dumps(src, ensure_ascii=False, indent=1), encoding="utf-8")
+        mp = work_done / "annot" / "meta.json"
+        meta = json.loads(mp.read_text(encoding="utf-8"))
+        meta["course"] = "电力电子专题"
+        mp.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+        run(SCRIPTS / "build_html.py", work_done)
+        html_name = json.loads((work_done / "built.json").read_text(encoding="utf-8"))["html"]
+
+        # Orphan finished paper (no PDF in pdf/)
+        orphan_work = lib / ".work" / "orphan_paper_work"
+        shutil.copytree(FIXTURE, orphan_work)
+        osp = orphan_work / "source.json"
+        osrc = json.loads(osp.read_text(encoding="utf-8"))
+        osrc["meta"]["pdf"] = "missing.pdf"
+        osrc["meta"]["title"] = "Orphan Finished Study"
+        osp.write_text(json.dumps(osrc, ensure_ascii=False, indent=1), encoding="utf-8")
+        run(SCRIPTS / "build_html.py", orphan_work)
+        orphan_html = json.loads((orphan_work / "built.json").read_text(encoding="utf-8"))["html"]
+
+        # Unfinished paper in pdf/
+        pending_pdf = "待读 论文.pdf"
+        (lib / "pdf" / pending_pdf).write_bytes(b"%PDF-1.4 placeholder\n")
+        pending_work = lib / ".work" / "待读-论文_work"
+        pending_work.mkdir()
+        (pending_work / "source.json").write_text(
+            json.dumps({"proofread": False, "meta": {"pdf": pending_pdf, "title": "Pending Draft"}, "sections": []},
+                       ensure_ascii=False),
+            encoding="utf-8",
+        )
+
+        # --dry-run and --no-index must NOT write index.html
+        run(SCRIPTS / "organize_papers.py", lib, "--dry-run")
+        self.assertFalse((lib / "index.html").exists())
+        run(SCRIPTS / "organize_papers.py", lib, "--no-index")
+        self.assertFalse((lib / "index.html").exists())
+
+        # Default run generates offline index.html
+        out = run(SCRIPTS / "organize_papers.py", lib).stdout
+        idx = lib / "index.html"
+        self.assertTrue(idx.is_file())
+        self.assertIn("index.html", out)
+        page = idx.read_text(encoding="utf-8")
+        self.assertNotIn("https://", page)
+        self.assertNotIn("<script src=", page)
+        self.assertIn("Pulsed Power 综述 Review", page)
+        self.assertIn("一种自适应死区控制的示例变换器", page)
+        self.assertIn("设计验证型", page)
+        self.assertIn("电力电子专题", page)
+        self.assertIn("逐周期自适应死区能提高小型降压变换器的效率。", page)
+        self.assertIn("损耗机理与公式 (1) 直接对应，改进点明确。", page)
+        self.assertIn("只有一台样机、一个温度点，结论外推性弱。", page)
+        self.assertIn(f'href="html/{quote(html_name, safe="")}"', page)
+        self.assertIn(f'href="pdf/{quote(pdf_name, safe="")}"', page)
+        self.assertIn(f'href="html/{quote(orphan_html, safe="")}"', page)
+        self.assertIn("Orphan Finished Study", page)
+        self.assertIn("待读 论文.pdf", page)
+        self.assertIn("待校对", page)
+        self.assertIn(f'href="pdf/{quote(pending_pdf, safe="")}"', page)
+
+        # Running organize_papers.py again never moves index.html into html/
+        run(SCRIPTS / "organize_papers.py", lib)
+        self.assertTrue(idx.is_file())
+        self.assertFalse((lib / "html" / "index.html").exists())
+
+    def test_clean_pages_only_cleans_finished_and_preserves_rebuild(self):
+        lib = self.library_with_sample()
+        done_work = lib / ".work" / "sample_work"
+        (done_work / "pages").mkdir()
+        (done_work / "pages" / "page-01.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 512)
+        (done_work / "figures").mkdir()
+        (done_work / "figures" / "F1.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"1" * 128)
+        run(SCRIPTS / "build_html.py", done_work)
+
+        # Unfinished paper with pages/ cache that must NOT be deleted
+        (lib / "pdf" / "wip.pdf").write_bytes(b"%PDF-1.4 placeholder\n")
+        wip_work = lib / ".work" / "wip_work"
+        (wip_work / "pages").mkdir(parents=True)
+        (wip_work / "pages" / "page-01.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"2" * 512)
+        (wip_work / "source.json").write_text(
+            json.dumps({"proofread": False, "meta": {"pdf": "wip.pdf", "title": "WIP Paper"}, "sections": []},
+                       ensure_ascii=False),
+            encoding="utf-8",
+        )
+
+        # --dry-run --clean-pages reports without deleting anything
+        dry_out = run(SCRIPTS / "organize_papers.py", lib, "--dry-run", "--clean-pages").stdout
+        self.assertIn("dry-run", dry_out)
+        self.assertTrue((done_work / "pages" / "page-01.png").is_file())
+        self.assertTrue((wip_work / "pages" / "page-01.png").is_file())
+
+        # Formal --clean-pages deletes finished pages/ only, keeps wip pages/ and finished figures/
+        clean_out = run(SCRIPTS / "organize_papers.py", lib, "--clean-pages").stdout
+        self.assertIn("已清理", clean_out)
+        self.assertFalse((done_work / "pages").exists())
+        self.assertTrue((done_work / "figures" / "F1.png").is_file())
+        self.assertTrue((done_work / "source.json").is_file())
+        self.assertTrue((done_work / "built.json").is_file())
+        self.assertTrue((wip_work / "pages" / "page-01.png").is_file())
+
+        # Rebuilding the cleaned finished work dir still succeeds with 0 error(s)
+        rebuild = run(SCRIPTS / "build_html.py", done_work)
+        self.assertIn("0 error(s)", rebuild.stdout)
+
+    def test_interactive_html_features(self):
+        lib = self.library_with_sample()
+        work = lib / ".work" / "sample_work"
+
+        # Add a level-2 subsection (with page 2, stage "evidence", and no gap) into source.json & annot/
+        src_path = work / "source.json"
+        src = json.loads(src_path.read_text(encoding="utf-8"))
+        src["sections"].insert(
+            2,
+            {
+                "id": "S1b",
+                "title": "1.1 Circuit Topology",
+                "level": 2,
+                "items": [
+                    {
+                        "id": "S1b.P1",
+                        "kind": "para",
+                        "page": 2,
+                        "text": "The half-bridge stage uses two low-resistance switches and a fast gate driver to minimize conduction loss.",
+                    }
+                ],
+            },
+        )
+        src_path.write_text(json.dumps(src, ensure_ascii=False, indent=1), encoding="utf-8")
+
+        s1b_annot = {
+            "section": "S1b",
+            "title_zh": "电路拓扑",
+            "items": {
+                "S1b.P1": {
+                    "hl": [["half-bridge stage", "red"], ["minimize conduction loss", "blue"]],
+                    "zh": "该半桥级采用两颗低导通电阻开关管与高速栅极驱动器，以尽量降低导通损耗。",
+                    "note": {
+                        "func": "交代硬件拓扑参数",
+                        "role": "为后文实测效率提供电路实现依据",
+                        "craft": "把器件选型直接锚定到降低导通损耗的目标上",
+                        "stage": "evidence",
+                    },
+                }
+            },
+        }
+        (work / "annot" / "S1b.json").write_text(json.dumps(s1b_annot, ensure_ascii=False, indent=2), encoding="utf-8")
+
+        # Build in three-zone library (.work/ -> html/)
+        r = run(SCRIPTS / "build_html.py", work)
+        self.assertIn("0 error(s)", r.stdout)
+        html_name = json.loads((work / "built.json").read_text(encoding="utf-8"))["html"]
+        page = (lib / "html" / html_name).read_text(encoding="utf-8")
+
+        # 1. Back-to-bookshelf link present in library html/ build
+        self.assertIn('href="../index.html"', page)
+        self.assertIn("← 文献书架", page)
+
+        # 2. Original PDF page numbers on paragraph anchors
+        self.assertIn('<span class="pno">p.1</span>', page)
+        self.assertIn('<span class="pno">p.2</span>', page)
+
+        # 3. Level-2 section nav link and scrollspy attribute
+        self.assertIn('<a class="sub" href="#S1b">1.1 电路拓扑</a>', page)
+        self.assertIn('<section class="sec" id="S1b" data-spy="">', page)
+
+        # 4. Row-level data-stage & data-gap attributes (present when gap exists, absent when no gap)
+        self.assertIn('<div class="row" id="S1.P1" data-stage="problem" data-gap="1">', page)
+        self.assertIn('<div class="row" id="S1b.P1" data-stage="evidence">', page)
+        self.assertNotIn('<div class="row" id="S1b.P1" data-stage="evidence" data-gap="1">', page)
+        self.assertIn('<div class="row" id="S0.K1">', page)
+
+        # 5. Profile-specific stage options injected cleanly
+        self.assertIn('<option value="evidence">设计与验证</option>', page)
+        self.assertNotIn("%%STAGE_OPTIONS%%", page)
+
+        # 6. Lightbox, gap/stage filters, dark mode CSS/button, and localStorage persistence
+        self.assertIn('id="lightbox"', page)
+        self.assertIn('id="filter-gap"', page)
+        self.assertIn('id="filter-stage"', page)
+        self.assertIn('id="toggle-dark"', page)
+        self.assertIn("body.dark", page)
+        self.assertIn("localStorage", page)
+
+        # 7. Standalone build outside library html/ must NOT include ../index.html
+        standalone = self.tmp / "standalone.html"
+        run(SCRIPTS / "build_html.py", work, "--out", standalone)
+        standalone_html = standalone.read_text(encoding="utf-8")
+        self.assertNotIn("../index.html", standalone_html)
+
+        # 8. Level-2 missing title_zh warning is preserved
+        s1b_annot["title_zh"] = ""
+        (work / "annot" / "S1b.json").write_text(json.dumps(s1b_annot, ensure_ascii=False, indent=2), encoding="utf-8")
+        warn_check = run(SCRIPTS / "build_html.py", work, "--check")
+        self.assertIn("annot/S1b.json: title_zh missing", warn_check.stdout)
+
+
+class SlugAndCollisionTests(Base):
+    def test_chinese_and_long_prefix_resolve_work_dir_no_collision(self):
+        pdf_dir = self.tmp / "lib" / "pdf"
+        pdf_dir.mkdir(parents=True)
+
+        # Pure Chinese filenames retain readable Chinese names and never collide
+        zh1 = pdf_dir / "脉冲功率综述.pdf"
+        zh2 = pdf_dir / "卡尔曼滤波推导.pdf"
+        zh1.write_bytes(b"%PDF-1.4\n")
+        zh2.write_bytes(b"%PDF-1.4\n")
+
+        w1 = _common.resolve_work_dir(zh1)
+        w2 = _common.resolve_work_dir(zh2)
+        self.assertEqual(w1.parent, self.tmp / "lib" / ".work")
+        self.assertEqual(w2.parent, self.tmp / "lib" / ".work")
+        self.assertEqual(w1.name, "脉冲功率综述_work")
+        self.assertEqual(w2.name, "卡尔曼滤波推导_work")
+        self.assertNotEqual(w1, w2)
+
+        # Two PDFs sharing the first 45 ASCII characters get distinct work dirs once the first exists
+        prefix = "AdaptiveDeadTimeControllerDesignForConverters"  # 45 chars
+        self.assertEqual(len(prefix), 45)
+        long1 = pdf_dir / f"{prefix}_v1.pdf"
+        long2 = pdf_dir / f"{prefix}_v2.pdf"
+        long1.write_bytes(b"%PDF-1.4\n")
+        long2.write_bytes(b"%PDF-1.4\n")
+
+        wl1 = _common.resolve_work_dir(long1)
+        wl1.mkdir(parents=True, exist_ok=True)
+        (wl1 / "source.json").write_text(
+            json.dumps({"meta": {"pdf": long1.name}}, ensure_ascii=False), encoding="utf-8"
+        )
+
+        wl2 = _common.resolve_work_dir(long2)
+        self.assertNotEqual(wl1, wl2)
+        self.assertEqual(wl2.parent, self.tmp / "lib" / ".work")
+        self.assertIn(_common.short_hash(long2.name), wl2.name)
+        # Re-resolving long1 still maps back to wl1
+        self.assertEqual(_common.resolve_work_dir(long1), wl1)
+
+        # Empty/punctuation-only slug falls back cleanly
+        self.assertEqual(_common.make_slug("  ---___!!!  "), "paper")
 
 
 class BatchAndGlyphTests(Base):
@@ -130,7 +529,61 @@ class BatchAndGlyphTests(Base):
         self.assertIn("S1.P13-S1.P20", out)
         nxt = out.split("NEXT:", 1)[1]
         self.assertIn("--dump S1.P1-S1.P12", nxt)
+        self.assertIn("--merge-annot S1", nxt)
         self.assertIn("--check --sections S1.P1-S1.P12", nxt)
+
+    def test_merge_annot_incremental_file_stdin_and_validation(self):
+        work = self.work_copy()
+        s1_path = work / "annot" / "S1.json"
+        orig_s1 = json.loads(s1_path.read_text(encoding="utf-8"))
+        s1_path.unlink()
+
+        # Batch 1: patch file with standard section object (title_zh + first item S1.P1)
+        patch1 = self.tmp / "s1_batch1.json"
+        patch1.write_text(
+            json.dumps(
+                {
+                    "section": "S1",
+                    "title_zh": orig_s1["title_zh"],
+                    "items": {"S1.P1": orig_s1["items"]["S1.P1"]},
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        r1 = run(SCRIPTS / "build_html.py", work, "--merge-annot", "S1", patch1)
+        self.assertIn("+1 added", r1.stdout)
+        merged1 = json.loads(s1_path.read_text(encoding="utf-8"))
+        self.assertEqual(merged1["title_zh"], orig_s1["title_zh"])
+        self.assertIn("S1.P1", merged1["items"])
+
+        # Batch 2: stdin "-" with pure item-mapping dict (S1.E1)
+        patch2_text = json.dumps({"S1.E1": orig_s1["items"]["S1.E1"]}, ensure_ascii=False)
+        r2 = run(SCRIPTS / "build_html.py", work, "--merge-annot", "S1", "-", input_text=patch2_text)
+        self.assertIn("+1 added", r2.stdout)
+        merged2 = json.loads(s1_path.read_text(encoding="utf-8"))
+        self.assertEqual(merged2["title_zh"], orig_s1["title_zh"])
+        self.assertIn("S1.P1", merged2["items"])
+        self.assertIn("S1.E1", merged2["items"])
+
+        # Full check passes with 0 errors
+        chk = run(SCRIPTS / "build_html.py", work, "--check")
+        self.assertIn("0 error(s)", chk.stdout)
+
+        # Snapshot before error tests to verify target file is untouched on validation failures
+        before_bytes = s1_path.read_bytes()
+
+        # Non-existent section id -> non-zero exit
+        bad_sec = run(SCRIPTS / "build_html.py", work, "--merge-annot", "S99", "-", input_text="{}", ok=False)
+        self.assertNotEqual(bad_sec.returncode, 0)
+        self.assertEqual(s1_path.read_bytes(), before_bytes)
+
+        # Item id belonging to another section (S0.P1) -> non-zero exit & file untouched
+        bad_item_payload = json.dumps({"S0.P1": {"zh": "越界条目"}}, ensure_ascii=False)
+        bad_item = run(SCRIPTS / "build_html.py", work, "--merge-annot", "S1", "-", input_text=bad_item_payload, ok=False)
+        self.assertNotEqual(bad_item.returncode, 0)
+        self.assertEqual(s1_path.read_bytes(), before_bytes)
 
     def test_fix_glyph_groups_and_replaces(self):
         work = self.work_copy()
@@ -187,22 +640,45 @@ class BatchAndGlyphTests(Base):
 @unittest.skipUnless(HAVE_FITZ, "pymupdf not installed")
 class ExtractTests(Base):
     def test_extract_generated_pdf(self):
-        import fitz
         pdf = self.tmp / "generated.pdf"
-        doc = fitz.open()
-        for n in range(2):
-            page = doc.new_page()
-            page.insert_text((72, 80), "A Generated Test Paper" if n == 0 else "II. METHOD", fontsize=16)
-            body = ("This page holds a few sentences of made-up body text so that the extractor "
-                    "has a paragraph to find. It continues on a second line to form a block. ")
-            page.insert_textbox(fitz.Rect(72, 110, 520, 400), body * 3, fontsize=10)
-        doc.save(pdf)
+        make_synthetic_pdf(pdf)
         run(SCRIPTS / "extract_pdf.py", pdf)
         work = self.tmp / "generated_work"
         src = json.loads((work / "source.json").read_text(encoding="utf-8"))
         self.assertTrue(src["sections"])
         self.assertEqual(src["meta"]["pdf"], "generated.pdf")
         self.assertTrue(list((work / "pages").glob("*.png")))
+
+    def test_extract_chinese_and_long_prefix_pdfs_no_collision(self):
+        pdf_dir = self.tmp / "extract_lib" / "pdf"
+        pdf_dir.mkdir(parents=True)
+
+        zh1 = pdf_dir / "脉冲功率综述.pdf"
+        zh2 = pdf_dir / "卡尔曼滤波推导.pdf"
+        prefix = "AdaptiveDeadTimeControllerDesignForConverters"  # 45 identical ASCII chars
+        long1 = pdf_dir / f"{prefix}_part1.pdf"
+        long2 = pdf_dir / f"{prefix}_part2.pdf"
+
+        for pdf, title in (
+            (zh1, "Pulsed Power Review"),
+            (zh2, "Kalman Filter Derivation"),
+            (long1, "Long Prefix Paper One"),
+            (long2, "Long Prefix Paper Two"),
+        ):
+            make_synthetic_pdf(pdf, title=title)
+            run(SCRIPTS / "extract_pdf.py", pdf)
+
+        work_root = self.tmp / "extract_lib" / ".work"
+        work_dirs = sorted(p for p in work_root.iterdir() if p.is_dir())
+        self.assertEqual(len(work_dirs), 4)
+        self.assertTrue((work_root / "脉冲功率综述_work" / "source.json").is_file())
+        self.assertTrue((work_root / "卡尔曼滤波推导_work" / "source.json").is_file())
+
+        recorded_pdfs = {
+            json.loads((d / "source.json").read_text(encoding="utf-8"))["meta"]["pdf"]
+            for d in work_dirs
+        }
+        self.assertEqual(recorded_pdfs, {zh1.name, zh2.name, long1.name, long2.name})
 
 
 class PackagingTests(Base):
@@ -212,11 +688,15 @@ class PackagingTests(Base):
         self.assertEqual(len(zips), 1, r.stdout)
         names = zipfile.ZipFile(zips[0]).namelist()
         self.assertIn("paper-annotated-html/SKILL.md", names)
+        self.assertIn("paper-annotated-html/scripts/_common.py", names)
         self.assertIn("paper-annotated-html/scripts/organize_papers.py", names)
+        self.assertIn("paper-annotated-html/assets/library_template.html", names)
         self.assertIn("paper-annotated-html/assets/katex/katex.min.js", names)
         self.assertFalse([n for n in names if "/evals/" in n or "__pycache__" in n])
 
     def test_install_link_and_copy(self):
+        listed = run(ROOT / "install.py", "--list").stdout
+        self.assertIn("agents", listed)
         skills = self.tmp / "skills"
         target = skills / "paper-annotated-html"
         # runs before the temp dir is deleted, so a leftover junction is never followed into the repo

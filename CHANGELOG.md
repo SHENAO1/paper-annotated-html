@@ -4,8 +4,19 @@
 
 ## [Unreleased]
 
+### 变更
+
+- 仓库收尾（P0）：纳入 `_common.py`、`library_template.html`、`papers/pdf/.gitkeep` 与 `papers/html/.gitkeep` 的版本跟踪，删除旧版 `todo/`、`done/` 占位文件，并验证 0.2.0 发行包在干净目录中构建通过。
+
+## [0.2.0] - 2026-12-17
+
 ### 新增
 
+- **三分区文献库与离线书架总览页**：`organize_papers.py` 升级为 `pdf/`（原始文献）+ `html/`（精读网页）+ `.work/`（中间缓存）隔离结构，并基于 `assets/library_template.html` 自动生成 100% 离线可用的 `<LIBRARY>/index.html` 书架页（支持按体裁过滤、实时关键词搜索、一句话核心主张展示、最强/最弱处折叠卡片、中文/空格路径编码链接及待处理进度列表；新增 `--no-index` 可跳过生成）。
+- **旧版目录迁移与缓存瘦身**：`organize_papers.py` 新增 `--migrate`（将旧版 `todo/` 与 `done/*/` 无损迁移至三分区结构并清理空目录）与 `--clean-pages`（仅清理已完成论文工作目录的 `pages/*.png` 渲染图，保留未完成论文缓存与已完成论文的 `figures/`，支持 `--dry-run` 预览）。
+- **增量批注合并工具**：`build_html.py` 新增 `--merge-annot SECTION_ID PATCH_SOURCE`（支持补丁文件与 `-` 标准输入，兼容标准节对象与纯条目字典两种结构，写入前严格校验节与条目 ID），并在 `--status` 的 `NEXT:` 指引中自动提示用法。
+- **双栏精读网页交互升级**：单篇精读页新增深色护眼模式与本地视图偏好记忆（`localStorage` 仅记住深色模式、中文译文与批注栏开关）、“只看潜在漏洞”与骨架阶段组合筛选（含空结果重置提示）、一二级章节导航与滚动高亮、原 PDF 页码锚点标记（`p.N`）、图表点击全屏灯箱（Lightbox）以及文献库模式下的返回 `../index.html` 书架入口。
+- **跨 Agent 通用安装与批量工作流规范**：`install.py` 新增对 `~/.agents/skills/`（`--agent agents`）的自动检测与安装支持；`SKILL.md` 新增多篇 PDF 批量处理规范（有子 Agent 时按篇独立委派、无子 Agent 时逐篇串行落盘）。
 - `theory` 定理证明型体裁：适合控制、优化、信息论等以定理—证明为主、仿真为辅的论文，有自己的五色定义、骨架名称和 gap 检查项；这类论文的证明附录默认保留并批注。
 - 长节按条目分批：一节超过批次上限时，`--status` 把它切成 `S8.P1-S8.P12` 这样的条目范围；公式按半个条目计入批次。`--dump` 和 `--sections` 都接受条目 id 和条目范围。
 - `--status` 的 `NEXT:` 给出下一批的确切命令：`--dump`、要写入的文件、`--check --sections`；还有缺字时给出 `fix-glyph` 命令。
@@ -14,13 +25,16 @@
 
 ### 变更
 
+- 新增共享辅助模块 `scripts/_common.py`，统一管理 Unicode `slug`、短哈希消解与三分区路径解析；`papers/` 目录占位从 `todo/`、`done/` 升级为 `pdf/`、`html/`。
+- `build_html.py` 解除 HTML 必须与工作目录同级才写 `built.json` 的限制，在默认路径、文献库 `html/` 或 `work.parent` 完整构建成功时均写入完成标记。
 - KaTeX 0.16.9（MIT）随技能分发在 `assets/katex/`，有公式的页面默认内嵌 KaTeX 及其 woff2 字体，断网也能渲染公式（页面约增大 600 KB）；没有公式的页面不内嵌。
-- 网页字体改为不阻塞渲染的方式加载，断网时直接用系统字体。
+- 网页字体改为不阻塞渲染的方式加载，断网时直接用系统字体；打印样式在深色模式下也强制恢复白底黑字干净排版。
 - 构建时最后才替换原文和总览，原文里出现 `%%…%%` 也不会被当作模板占位符。
 
 ### 修复
 
-- 用 `--out` 输出到 PDF 所在目录以外时不再写 `built.json`，以免覆盖已完成论文的完成标记。
+- 修复纯中文 PDF 文件名或前 40+ 字符相同的长前缀文件名共用同一 `<slug>_work` 导致碰撞的问题，以及两篇不同论文英文标题相同时后构建 HTML 覆盖前一篇 HTML 的问题。
+- 用 `--out` 输出到文献库 `html/` 和工作目录同级目录以外时不再写 `built.json`，以免覆盖已完成论文的完成标记。
 - 缺字检查覆盖图注和公式原文，不只是正文段落。
 
 ## [0.1.0] - 2026-11-11
@@ -37,4 +51,5 @@
 - `tools/package.py`：打包成可上传的 zip。
 - 冒烟测试与 GitHub Actions（Windows / macOS / Linux）。
 
+[0.2.0]: https://github.com/SHENAO1/paper-annotated-html/releases/tag/v0.2.0
 [0.1.0]: https://github.com/SHENAO1/paper-annotated-html/releases/tag/v0.1.0

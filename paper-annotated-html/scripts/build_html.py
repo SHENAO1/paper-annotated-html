@@ -5,6 +5,7 @@
     python build_html.py WORK_DIR --status          progress per batch + the next action
     python build_html.py WORK_DIR --dump S4-S6      proofread text of these sections, with item ids
     python build_html.py WORK_DIR --dump S8.P1-S8.P30   ... or of a run of items inside one big section
+    python build_html.py WORK_DIR --merge-annot S8 patch.json   incrementally merge items into annot/S8.json ("-" = stdin)
 
 Inputs (all inside WORK_DIR):
     source.json        proofread source text (from extract_pdf.py, then corrected)
@@ -33,6 +34,10 @@ from datetime import datetime
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+from _common import resolve_default_html
+
 ASSETS = HERE.parent / "assets"
 MISSING = "⟨?⟩"
 MISSING_RE = re.compile(r"⟨\?[^⟩]*⟩")   # ⟨?⟩, or ⟨?FONT:code⟩ as written by extract_pdf.py
@@ -383,16 +388,19 @@ def build(work: Path, out: Path | None, allow_partial: bool, sections_spec: str 
         level = sec.get("level", 1)
         title = sec.get("title", "")
         title_zh = ann.get("title_zh", "")
-        if level == 1:
+        if level != 1 and not title_zh and not allow_partial:
+            warnings.append(f"annot/{sid}.json: title_zh missing")
+        if level in (1, 2):
             m = SEC_NUM.match(title)
             numbered_zh = bool(title_zh and ZH_NUMBERED.match(title_zh))
             label = (m.group(1) + " " if m and not numbered_zh else "") + (title_zh or title)
-            label = label if len(label) <= 26 else label[:25] + "…"
-            nav.append(f'<a href="#{esc(sid)}">{esc(label)}</a>')
-            first_l1 = first_l1 or sid
-        elif not title_zh and not allow_partial:
-            warnings.append(f"annot/{sid}.json: title_zh missing")
-        spy = ' data-spy=""' if level == 1 else ""
+            max_chars = 26 if level == 1 else 18
+            label = label if len(label) <= max_chars else label[:max_chars - 1] + "…"
+            cls = ' class="sub"' if level == 2 else ""
+            nav.append(f'<a{cls} href="#{esc(sid)}">{esc(label)}</a>')
+            if level == 1:
+                first_l1 = first_l1 or sid
+        spy = ' data-spy=""' if level in (1, 2) else ""
         head = (f'<section class="sec" id="{esc(sid)}"{spy}>\n<div class="sec-head l{level}">'
                 f'<h2>{esc(title)}</h2>' + (f'<span class="h-zh">{esc(title_zh)}</span>' if title_zh else "") + "</div>")
         if ann.get("summary"):
@@ -519,8 +527,23 @@ def build(work: Path, out: Path | None, allow_partial: bool, sections_spec: str 
                 right = '<aside class="note pending">尚未批注</aside>'
             else:
                 right = '<aside class="note" aria-hidden="true" style="visibility:hidden"></aside>'
-            anchor = f'<a class="pid" href="#{esc(iid)}" title="链接到此段">{esc(iid)}</a>' if iid else ""
-            rows.append(f'<div class="row" id="{esc(iid)}"><div class="src">{anchor}{left}</div>{right}</div>')
+            page_no = it.get("page")
+            if iid:
+                if page_no is not None and str(page_no).strip():
+                    anchor = (f'<a class="pid" href="#{esc(iid)}" title="链接到此段（原 PDF 第 {esc(page_no)} 页）">'
+                              f'<span>{esc(iid)}</span><span class="pno">p.{esc(page_no)}</span></a>')
+                else:
+                    anchor = f'<a class="pid" href="#{esc(iid)}" title="链接到此段">{esc(iid)}</a>'
+            else:
+                anchor = ""
+            row_attrs = f' id="{esc(iid)}"'
+            if isinstance(note, dict):
+                note_stage = str(note.get("stage", "") or "").strip()
+                if note_stage:
+                    row_attrs += f' data-stage="{esc(note_stage)}"'
+                if str(note.get("gap", "") or "").strip():
+                    row_attrs += ' data-gap="1"'
+            rows.append(f'<div class="row"{row_attrs}><div class="src">{anchor}{left}</div>{right}</div>')
         rows.append("</section>")
         body_parts.append("\n".join(rows))
 
@@ -603,7 +626,22 @@ def build(work: Path, out: Path | None, allow_partial: bool, sections_spec: str 
     # ---- page chrome
     smeta = src.get("meta", {})
     title_en = smeta.get("title", "") or "Untitled"
+    used_default_out = out is None
+    if out is None:
+        out = resolve_default_html(work, title_en)
+    work_parent = work.resolve().parent
+    out_parent = out.resolve().parent
+    show_back_link = (
+        out_parent.name.lower() == "html"
+        and (
+            work_parent.name == ".work"
+            or (out_parent.parent / "index.html").is_file()
+            or (out_parent.parent / "pdf").is_dir()
+        )
+    )
     kicker = []
+    if show_back_link:
+        kicker.append('<a class="back-link" href="../index.html">← 文献书架</a>')
     if meta.get("course"):
         kicker.append(esc(meta["course"]))
     kicker.append(f'<span class="badge">{esc(prof["name"])}论文 · 五维批注</span>')
@@ -616,6 +654,8 @@ def build(work: Path, out: Path | None, allow_partial: bool, sections_spec: str 
         f'<button type="button" data-cat="{c}" aria-pressed="true" title="点击隐藏/显示这一类高亮">'
         f'<span class="sw" style="background:var(--{c}-bg);box-shadow:inset 0 -3px 0 var(--{c})"></span>'
         f'{esc(prof["labels"][c])}</button>' for c in colors)
+    stage_options = "".join(
+        f'<option value="{esc(st)}">{esc(prof["stages"][st])}</option>' for st in stages)
     footer = ("原文版权归原作者与出版方所有。本页为个人学习用的批注与译文，请勿公开传播。"
               + (" · 仅预览部分章节" if partial_view else ""))
     body_html = "\n".join(body_parts)
@@ -628,26 +668,34 @@ def build(work: Path, out: Path | None, allow_partial: bool, sections_spec: str 
             .replace("%%TITLE_ZH%%", f'<div class="title-zh">{esc(meta["title_zh"])}</div>' if meta.get("title_zh") else "")
             .replace("%%BYLINE%%", byline)
             .replace("%%LEGEND%%", legend)
+            .replace("%%STAGE_OPTIONS%%", stage_options)
             .replace("%%SECNAV%%", "".join(nav))
             .replace("%%FOOTER%%", footer)
             .replace("%%KATEX_CSS%%", katex_css)
             .replace("%%KATEX_JS%%", katex_js)
             .replace("%%OVERVIEW%%", overview_html)
             .replace("%%BODY%%", body_html))  # paper text last, so a %%...%% inside it is never substituted
-    if out is None:
-        slug = re.sub(r"[^A-Za-z0-9]+", "-", title_en).strip("-")[:50].strip("-") or "paper"
-        out = work.parent / f"{slug}.annotated.html"
     if not errors or allow_partial:
+        out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(page, encoding="utf-8")
     marker = work / "built.json"
-    beside = out.resolve().parent == work.resolve().parent   # only the HTML next to the PDF counts as the result
-    if not errors and not allow_partial and not sections_spec and beside:
-        # a full, error-free build: organize_papers.py uses this to file the paper under done/
+    valid_parents = {work_parent}
+    if work_parent.name == ".work":
+        valid_parents.add((work_parent.parent / "html").resolve())
+    else:
+        valid_parents.add((work_parent / "html").resolve())
+    in_result_dir = used_default_out or (out_parent in valid_parents)
+    if not errors and not allow_partial and not sections_spec and in_result_dir:
+        # a full, error-free build in the library output location counts as finished
         marker.write_text(json.dumps({"html": out.name, "built_at": datetime.now().isoformat(timespec="seconds")},
                                      ensure_ascii=False, indent=2), encoding="utf-8")
-    elif (allow_partial and beside and marker.exists()
-          and json.loads(marker.read_text(encoding="utf-8")).get("html") == out.name):
-        marker.unlink()   # the preview just overwrote the finished build
+    elif allow_partial and in_result_dir and marker.exists():
+        try:
+            recorded_html = json.loads(marker.read_text(encoding="utf-8")).get("html")
+        except (OSError, ValueError):
+            recorded_html = None
+        if recorded_html == out.name:
+            marker.unlink()   # the preview just overwrote the finished build
     return errors, warnings, out
 
 
@@ -779,9 +827,21 @@ def status(work: Path, script: str = "build_html.py") -> int:
     elif total_done < total_items:
         k, b = next((k, b) for k, b in enumerate(batches, 1) if b["done"] < b["need"])
         files = ", ".join(f"annot/{f}.json" for f in b["files"])
+        merge_sids = [
+            sid for sid in b["files"]
+            if (annot / f"{sid}.json").exists()
+            or any(u["sid"] == sid and not u["whole"] for u in b["units"])
+        ]
+        merge_hint = ""
+        if merge_sids:
+            merge_hint = (
+                f"\n  or merge entries safely without overwriting previous batches:"
+                f"\n  python {py} {w} --merge-annot {merge_sids[0]} patch.json   (use \"-\" to read JSON from stdin)"
+            )
         nxt = (f"annotate batch {k} of {len(batches)} (step 4):"
                f"\n  python {py} {w} --dump {b['spec']}"
                f"\n  write the entries into {files} (if the file exists, add to it and keep the entries already there)"
+               f"{merge_hint}"
                f"\n  python {py} {w} --check --sections {b['spec']}")
     elif not meta.get("overview_final"):
         nxt = 'revise overview in meta.json (step 5), then set "overview_final": true'
@@ -806,15 +866,139 @@ def dump(work: Path, spec: str | None) -> int:
     return 1 if bad else 0
 
 
+def merge_annot(work: Path, section_id: str, patch_source: str) -> int:
+    """Incrementally merge annotation items into ``work/annot/<section_id>.json``."""
+    src_path = work / "source.json"
+    if not src_path.is_file():
+        print(f"ERROR --merge-annot: missing source.json in {work}", file=sys.stderr)
+        return 1
+    try:
+        src = json.loads(src_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as e:
+        print(f"ERROR --merge-annot: failed to read {src_path}: {e}", file=sys.stderr)
+        return 1
+
+    sections = src.get("sections", []) if isinstance(src, dict) else []
+    sec = next((s for s in sections if isinstance(s, dict) and s.get("id") == section_id), None)
+    if sec is None:
+        valid_secs = ", ".join(s.get("id", "") for s in sections if isinstance(s, dict) and s.get("id"))
+        print(f"ERROR --merge-annot: unknown section id {section_id!r} (valid: {valid_secs})", file=sys.stderr)
+        return 1
+
+    valid_ids = {it.get("id") for it in (sec.get("items") or []) if isinstance(it, dict) and it.get("id")}
+
+    if patch_source == "-":
+        raw_text = (sys.stdin.buffer.read().decode("utf-8")
+                    if hasattr(sys.stdin, "buffer") else sys.stdin.read())
+    else:
+        patch_path = Path(patch_source)
+        if not patch_path.is_file():
+            print(f"ERROR --merge-annot: patch file not found: {patch_path}", file=sys.stderr)
+            return 1
+        try:
+            raw_text = patch_path.read_text(encoding="utf-8")
+        except OSError as e:
+            print(f"ERROR --merge-annot: cannot read {patch_path}: {e}", file=sys.stderr)
+            return 1
+
+    try:
+        patch = json.loads(raw_text)
+    except json.JSONDecodeError as e:
+        print(f"ERROR --merge-annot: invalid patch JSON at line {e.lineno} col {e.colno}: {e.msg}", file=sys.stderr)
+        return 1
+    if not isinstance(patch, dict):
+        print("ERROR --merge-annot: patch JSON must be an object", file=sys.stderr)
+        return 1
+
+    section_meta_keys = {"items", "section", "title_zh", "summary"}
+    if section_meta_keys & set(patch.keys()):
+        if patch.get("section") and patch.get("section") != section_id:
+            print(
+                f"ERROR --merge-annot: patch section {patch.get('section')!r} does not match {section_id!r}",
+                file=sys.stderr,
+            )
+            return 1
+        patch_items = patch.get("items", {})
+        if patch_items is None:
+            patch_items = {}
+        if not isinstance(patch_items, dict):
+            print("ERROR --merge-annot: patch 'items' must be a JSON object", file=sys.stderr)
+            return 1
+        title_zh = patch.get("title_zh")
+        summary = patch.get("summary")
+    else:
+        patch_items = patch
+        title_zh = None
+        summary = None
+
+    invalid_ids = sorted(iid for iid in patch_items if iid not in valid_ids)
+    if invalid_ids:
+        print(
+            f"ERROR --merge-annot: item id(s) not in section {section_id}: {', '.join(invalid_ids)}",
+            file=sys.stderr,
+        )
+        return 1
+    bad_vals = sorted(iid for iid, val in patch_items.items() if not isinstance(val, dict))
+    if bad_vals:
+        print(
+            f"ERROR --merge-annot: item value(s) must be JSON objects: {', '.join(bad_vals)}",
+            file=sys.stderr,
+        )
+        return 1
+
+    annot_dir = work / "annot"
+    target = annot_dir / f"{section_id}.json"
+    if target.is_file():
+        try:
+            existing = json.loads(target.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as e:
+            print(f"ERROR --merge-annot: failed to read existing {target}: {e}", file=sys.stderr)
+            return 1
+        if not isinstance(existing, dict):
+            print(f"ERROR --merge-annot: existing {target} is not a JSON object", file=sys.stderr)
+            return 1
+        existing.setdefault("section", section_id)
+        if not isinstance(existing.get("items"), dict):
+            existing["items"] = {}
+    else:
+        existing = {"section": section_id, "items": {}}
+
+    if isinstance(title_zh, str) and title_zh.strip():
+        existing["title_zh"] = title_zh
+    if isinstance(summary, str) and summary.strip():
+        existing["summary"] = summary
+
+    added, updated = 0, 0
+    for iid, entry in patch_items.items():
+        if iid in existing["items"]:
+            updated += 1
+        else:
+            added += 1
+        existing["items"][iid] = entry
+
+    annot_dir.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(existing, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"merged {section_id} into {target}: +{added} added, {updated} updated, {len(existing['items'])} total items")
+    return 0
+
+
 def main():
     argv = sys.argv[1:]
-    if "--status" in argv or "--dump" in argv:
+    if "--status" in argv or "--dump" in argv or "--merge-annot" in argv:
         sys.stdout.reconfigure(encoding="utf-8")
+        sys.stderr.reconfigure(encoding="utf-8")
         if "--status" in argv:
             sys.exit(status(Path(argv[0]), sys.argv[0]))
-        i = argv.index("--dump")
-        spec = argv[i + 1] if i + 1 < len(argv) else None
-        sys.exit(dump(Path(argv[0]), spec))
+        if "--dump" in argv:
+            i = argv.index("--dump")
+            spec = argv[i + 1] if i + 1 < len(argv) else None
+            sys.exit(dump(Path(argv[0]), spec))
+        i = argv.index("--merge-annot")
+        work_arg = argv[0] if i > 0 else (argv[i + 3] if i + 3 < len(argv) else None)
+        if not work_arg or i + 2 >= len(argv):
+            print("usage: build_html.py WORK_DIR --merge-annot SECTION_ID PATCH_SOURCE", file=sys.stderr)
+            sys.exit(1)
+        sys.exit(merge_annot(Path(work_arg), argv[i + 1], argv[i + 2]))
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("work", type=Path)
     ap.add_argument("--out", type=Path)

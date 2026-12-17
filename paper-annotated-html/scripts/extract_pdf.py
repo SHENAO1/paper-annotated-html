@@ -14,7 +14,7 @@ Usage:
         missing glyphs are written as ⟨?FONT:code⟩; one font code is one symbol, so look up one
         occurrence on the page image and replace every marker of that group at once ("" deletes)
 
-Writes into WORK_DIR (default: <pdf_dir>/<slug>_work/):
+Writes into WORK_DIR (default: <lib>/.work/<slug>_work/ inside pdf/ or alongside .work/, else <pdf_dir>/<slug>_work/):
     source.json        sections -> items (para / figure / table / equation)
     source.md          human-readable preview with item ids
     pages/page-NN.png  page renders for proofreading
@@ -32,6 +32,11 @@ import statistics
 import sys
 from collections import Counter
 from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+from _common import resolve_work_dir
 
 try:
     import fitz  # PyMuPDF
@@ -876,8 +881,7 @@ def main():
     ap.add_argument("--dpi", type=int, default=110, help="page render resolution for proofreading")
     ap.add_argument("--force", action="store_true", help="overwrite an existing source.json (loses proofreading)")
     a = ap.parse_args()
-    slug = re.sub(r"[^A-Za-z0-9]+", "-", a.pdf.stem).strip("-")[:40].strip("-") or "paper"
-    out = a.out or a.pdf.parent / f"{slug}_work"
+    out = a.out or resolve_work_dir(a.pdf)
     if (out / "source.json").exists() and not a.force:
         print(f"work dir already exists: {out}\n"
               f"resume instead:  python build_html.py \"{out}\" --status\n"

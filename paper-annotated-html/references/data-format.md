@@ -3,12 +3,18 @@
 `build_html.py` 读取工作目录里的三类文件。所有文件都是 UTF-8 JSON。
 
 ```
-<slug>_work/
-├── source.json        原文（extract_pdf.py 生成，校对时直接改）
-├── figures/*.png      图表截图
-└── annot/
-    ├── meta.json      全文级：体裁、中文标题、术语表、论证总览
-    └── S0.json …      每节一个：每个条目的高亮、译文、批注
+<库目录>/
+├── index.html                  离线文献书架总览页（organize_papers.py 生成）
+├── pdf/<paper>.pdf             原始 PDF 文献
+├── html/<标题>.annotated.html  正式构建的双栏精读 HTML
+└── .work/<slug>_work/          工作目录（单文件直接调用时位于 <pdf目录>/<slug>_work/）
+    ├── source.json             原文（extract_pdf.py 生成，校对时直接改）
+    ├── figures/*.png           图表截图
+    ├── pages/page-NN.png       校对用整页渲染图（完成后可用 --clean-pages 清理）
+    ├── built.json              正式构建完成标记（记录 html 文件名与 built_at 时间戳）
+    └── annot/
+        ├── meta.json           全文级：体裁、中文标题、术语表、论证总览
+        └── S0.json …           每节一个：每个条目的高亮、译文、批注
 ```
 
 ## source.json（原文）
@@ -30,7 +36,7 @@
 ```
 
 - `proofread`：校对完成后由你加上 `true`。`--status` 据此判断是否进入批注阶段。
-- `level`：1 = 一级章节（进入顶部章节导航），2/3 = 小节。
+- `level`：1 = 一级章节，2 = 二级小节（一、二级均进入顶部章节导航与滚动高亮），3 = 三级小节。
 - `kind`：`para` 段落、`keywords` 关键词行、`figure`、`table`、`equation`。
 - `keywords` 条目放进摘要所在的节，不要单独成节，否则章节导航里会多出一个"关键词"。
 - `runin`（可选）：段首的行内小标题，比如 "Data collection." 或 "A. Setup."。它必须与 `text` 的开头逐字相同，渲染时加粗。不要把它从 `text` 里删掉。
@@ -77,7 +83,7 @@
 
 ## annot/S{n}.json（每节一个）
 
-一节按条目分成几批写时，各批的条目都放进同一个文件的 `items`，后写的批次往里添加，不要覆盖已有条目。
+一节按条目分成几批写时，各批的条目都放进同一个文件的 `items`，后写的批次优先用 `build_html.py WORK_DIR --merge-annot S{n} patch.json`（或 `-` 走标准输入）增量合并，不要覆盖已有条目。
 
 ```json
 {
@@ -125,26 +131,38 @@
 - 批注卡片左边的颜色取该段高亮覆盖字数最多的那一色，所以卡片颜色就是这段的主色调。
 - `latex` 不要写 `$`，编号由 `number` 自动加 `\tag{}`。行内数学可以直接写在 `zh` 里，用 `\( … \)` 包起来，KaTeX 会渲染。
 
-## 构建与校验
+## 构建、校验与整理
 
 ```bash
 python scripts/build_html.py WORK_DIR --status                      # 进度、分批方案和下一批的确切命令
 python scripts/build_html.py WORK_DIR --dump S4-S6                  # 打印这几节校对后的原文（带条目 id）
 python scripts/build_html.py WORK_DIR --dump S8.P1-S8.P12           # 也可以是一节里的一段条目
+python scripts/build_html.py WORK_DIR --merge-annot S8 patch.json   # 将本批条目增量合并进 annot/S8.json
+python scripts/build_html.py WORK_DIR --merge-annot S8 -            # 从标准输入读取 UTF-8 JSON 补丁并合并
 python scripts/build_html.py WORK_DIR --check                       # 只校验，不输出文件
 python scripts/build_html.py WORK_DIR --check --sections S8.P1-S8.P12   # 只校验这一批
 python scripts/build_html.py WORK_DIR --allow-partial --sections S0-S2 --out WORK_DIR/preview.html
-python scripts/build_html.py WORK_DIR                               # 正式构建 → <pdf目录>/<标题>.annotated.html
+python scripts/build_html.py WORK_DIR                               # 正式构建（.work/ 下默认 → <库目录>/html/<标题>.annotated.html）
 python scripts/build_html.py WORK_DIR --cdn                         # 公式从 CDN 加载，不内嵌 KaTeX
 python scripts/extract_pdf.py fix-glyph WORK_DIR --list             # 缺字标记按字体和编码分组
 python scripts/extract_pdf.py fix-glyph WORK_DIR RBLMI:02 Ω         # 替换整组
+python scripts/organize_papers.py LIBRARY                           # 按 pdf/ + html/ + .work/ 归拢并刷新 index.html
+python scripts/organize_papers.py LIBRARY --dry-run                 # 仅预览移动/清理计划，不改动文件
+python scripts/organize_papers.py LIBRARY --migrate                 # 将旧版 todo/ 与 done/*/ 迁移至三分区结构
+python scripts/organize_papers.py LIBRARY --no-index                # 只整理目录，不生成或覆盖 index.html
+python scripts/organize_papers.py LIBRARY --clean-pages             # 清理已完成论文工作目录里的 pages/*.png
 ```
 
 `--sections` 和 `--dump` 的范围写法相同：逗号分隔，每项是节 id、条目 id，或按文档顺序的范围 `a-b`；范围终点是节 id 时包括该节的全部条目。
 
+`--merge-annot SECTION_ID PATCH_SOURCE` 同时支持两种补丁 JSON 结构，并在写入前校验 `SECTION_ID` 与所有条目 id 均属于 `source.json` 中该节（校验失败返回退出码 1 且不改动目标文件）：
+
+- **标准节对象**：`{"section": "S8", "title_zh": "...", "summary": "...", "items": {"S8.P1": {...}}}`（非空的 `title_zh` / `summary` 会更新到顶层，`items` 增量合并）；
+- **纯条目映射对象**：`{"S8.P1": {...}, "S8.P2": {...}}`（顶层不含节级元数据键时，整体视为 `items` 增量合并）。
+
 默认会把 KaTeX 和它的字体内嵌进有公式的页面（约增加 600 KB），断网也能显示公式；没有公式的页面不内嵌。网页字体（Lora、思源等）不阻塞页面加载，断网时用系统字体。
 
-只有输出在 PDF 所在目录（默认位置）的正式构建才写 `built.json`；用 `--out` 输出到别处不算完成。
+**完成标记 `built.json` 判定规则**：当完整无错构建（未加 `--allow-partial` 与 `--sections`）采用默认输出路径（无论位于 `<库目录>/html/` 还是 `WORK_DIR` 同级目录），或通过 `--out` 显式输出到文献库 `html/` 目录或 `WORK_DIR` 同级目录时，会向 `WORK_DIR/built.json` 写入 `{"html": "<文件名>", "built_at": "..."}`；用 `--out` 输出到其他外部目录时不写 `built.json`，不算完成。若 `--allow-partial` 预览构建恰好覆盖了 `built.json` 记录的正式 HTML，会自动移除 `built.json`。
 
 **错误**（必须修复，否则不写出文件）包括：
 

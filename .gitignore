@@ -3,6 +3,8 @@
 
 # 运行产物
 *_work/
+.work/
+*.annotated.html
 /*.html
 output/
 *-workspace/
@@ -10,11 +12,16 @@ __pycache__/
 .DS_Store
 dist/
 
-# 论文库：只保留目录结构，论文、工作目录和生成的 HTML 都不入库
+# 论文库：只保留目录结构，论文、工作目录、书架索引和生成的 HTML 都不入库
+papers/pdf/*
+papers/html/*
+papers/index.html
+!papers/pdf/.gitkeep
+!papers/html/.gitkeep
+
+# 保留对旧版目录的忽略，防止本地历史版权文件误入库
 papers/todo/*
 papers/done/*
-!papers/todo/.gitkeep
-!papers/done/.gitkeep
 
 # 本机 Agent 的工作记录
 .workbuddy/
